@@ -69,9 +69,10 @@ static class Program
                 CheckWindowLayouts();
                 await BriefingSelfTest.Check(directory);
                 CheckHighFivePointer();
-                CheckCatSpriteWalk();
+                CheckCatWalk();
                 CheckCatPace();
                 CheckCatActionAnchor();
+                CheckCatPointer();
                 var iconBounds = await Task.Run(DesktopIcons.Read).WaitAsync(TimeSpan.FromSeconds(6));
                 Require(!ReferenceEquals(PetCursors.Open, System.Windows.Input.Cursors.Hand)
                     && !ReferenceEquals(PetCursors.Pressed, System.Windows.Input.Cursors.Hand)
@@ -121,7 +122,7 @@ static class Program
                 window.OpenButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Require(window.Current == stale, "A failed jump discarded the reminder");
                 File.WriteAllText(Path.Combine(directory, "self-test.txt"),
-                    "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, five-reminder layout and panel placement, briefing sources and scheduling B01–B10, noon weather notices B16, both pet appearances, cat walk contacts, pace, turns, and in-place actions, appearance switching and settings, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
+                    "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, five-reminder layout and panel placement, briefing sources and scheduling B01–B10, noon weather notices B16, both pet appearances, continuous four-paw gait, cat pace and in-place actions, pointer and petting behavior, appearance switching and settings, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
                     + (nativeCrossing ? "PASS: two physical displays crossed using replayed pointer positions. " : "")
                     + $"Desktop icon bounds read: {iconBounds.Length}. "
                     + (activated ? "PASS: native foreground." : "UNVERIFIED: Windows did not grant foreground to automated run."));
@@ -248,32 +249,48 @@ static class Program
         }
     }
 
-    private static void CheckCatSpriteWalk()
+    private static void CheckCatWalk()
     {
-        double cadence = CatGait.StepDistance;
-        for (int i = 0; i < CatGait.FrameCount; i++)
+        var legs = Enum.GetValues<CatLeg>();
+        foreach (var leg in legs)
         {
-            double start = i * cadence;
-            double distance = (i + .5) * cadence;
-            var sample = CatGait.At(distance);
-            Require(sample.Index == i && CatGait.At(distance + CatGait.CycleDistance).Index == i,
-                "Cat walk sprites did not advance in order and loop by distance");
-            var (current, next) = CatGait.Contact[i];
-            double anchor = start + current + CatGait.At(start).FootShift(1);
-            Require(Math.Abs(anchor - (distance + current + sample.FootShift(1))) < 0.001
-                && Math.Abs(anchor - (start + cadence + next + CatGait.At(start + cadence).FootShift(1))) < 0.001,
-                "A planted cat paw slid between or across walk cels");
+            double touchdown = CatGait.Stride * (int)leg / 4;
+            var approaching = CatGait.FootAt(touchdown - .2, leg);
+            var earlySupport = CatGait.FootAt(touchdown + 1, leg);
+            var lateSupport = CatGait.FootAt(touchdown + 14, leg);
+            Require(!approaching.Planted && earlySupport.Planted && lateSupport.Planted
+                && Math.Abs(earlySupport.Forward - lateSupport.Forward - 13) < .0001,
+                "A cat paw did not land in sequence or remain planted as the body moved");
+            var repeated = CatGait.FootAt(touchdown + CatGait.Stride + 1, leg);
+            Require(repeated.Planted && Math.Abs(repeated.Forward - earlySupport.Forward) < .0001,
+                "A cat paw lost its phase after a full cycle");
         }
+        for (int i = 0; i < 128; i++)
+            Require(legs.Count(leg => CatGait.FootAt(i * CatGait.Stride / 128, leg).Planted) >= 2,
+                "The cat did not keep enough feet on the ground");
         var pet = new PetArt();
         pet.AdvanceWalk(new Vector(3, 4));
         pet.AdvanceWalk(default);
         Require(pet.WalkDistance == 5, "Idle time advanced the cat gait");
-        pet.AdvanceWalk(new Vector(11, 0));
-        pet.AdvanceWalk(default);
-        double rest = CatGait.RestAt(pet.WalkDistance) * cadence;
-        Require(rest == CatGait.CycleDistance / 2, "The cat did not settle on the nearer planted pose");
         pet.AdvanceWalk(new Vector(1, 0));
-        Require(pet.WalkDistance == rest + 1, "The walk resumed on a suspended pose");
+        Require(pet.WalkDistance == 6, "The cat skipped to another gait phase when resuming");
+    }
+
+    private static void CheckCatPointer()
+    {
+        var pointer = new CatPointer();
+        Require(pointer.Pose(0, 60 * 60, true, null) == PointerPose.None
+            && pointer.Pose(.1, 60 * 60, false, null) == PointerPose.Sniff
+            && pointer.Pose(.7, 60 * 60, false, null) == PointerPose.None
+            && pointer.Pose(2, 60 * 60, false, null) == PointerPose.None,
+            "The cat kept sniffing after reaching the pointer");
+        Require(pointer.Pose(3, 160 * 160, false, null) == PointerPose.None
+            && pointer.Pose(4, 80 * 80, false, null) == PointerPose.Sniff
+            && pointer.Pose(6, 55 * 55, false, 1.6) == PointerPose.Paw,
+            "Returning to the cat did not re-arm its pointer reaction");
+        Require(CatPointer.HitsPaw(new Point(98, 69), new Point(99, 69))
+            && !CatPointer.HitsPaw(new Point(90, 20), new Point(99, 69)),
+            "A click on the cat's head would trigger a high five instead of petting");
     }
 
     private static void CheckCatPace()

@@ -11,8 +11,8 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
     private enum Cel
     {
         Stand, Sit, Sniff, Rub, Paw, Jump, Stalk, Bat, Kick, Drag, Sleep, Wake, Stretch, Feed, Drink,
-        Paper, UmbrellaLook, UmbrellaRest, Walk0, Walk1, Walk2, Walk3, Walk4, Walk5, Walk6, Walk7,
-        PawOffer, DrinkPause, PaperStep, Gather
+        Paper, UmbrellaLook, UmbrellaRest, WalkBody,
+        PawOffer = 26, DrinkPause, PaperStep, Gather
     }
 
     private readonly record struct Cue(double At, Cel Cel);
@@ -27,11 +27,8 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
     }
 
     private static readonly Lazy<BitmapSource[]> Atlas = new(LoadAtlas);
-    private const double LegTop = 76;
     private static readonly Point PawDown = new(99, 69);
     private static readonly Point PawUp = new(98, 64);
-    private static readonly RectangleGeometry WalkTop = Clip(new Rect(-12, 0, 160, LegTop));
-    private static readonly RectangleGeometry WalkLegs = Clip(new Rect(-12, LegTop, 160, 122 - LegTop));
     private static readonly Cue[] HighFive = [new(0, Cel.PawOffer), new(.22, Cel.PawOffer), new(.37, Cel.Paw),
         new(.72, Cel.Paw), new(.93, Cel.PawOffer), new(1, Cel.PawOffer)];
     private static readonly Cue[] Jump = [new(0, Cel.Stand), new(.16, Cel.Gather), new(.23, Cel.Jump),
@@ -93,19 +90,16 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
         if (breath != 0) dc.PushTransform(new ScaleTransform(1, 1 + breath, 68, 107));
 
         var cel = sample.Visible;
-        if (cel is >= Cel.Walk0 and <= Cel.Walk7)
-        {
-            double distance = state.Walking
-                ? state.WalkDistance
-                : CatGait.RestAt(state.WalkDistance) * CatGait.StepDistance;
-            DrawWalk(dc, cel, CatGait.At(distance), state.HorizontalTravel);
-        }
+        if (cel == Cel.WalkBody)
+            CatWalkRig.Draw(dc, Atlas.Value[(int)Cel.WalkBody], state);
         else
             DrawCel(dc, cel);
 
         if (breath != 0) dc.Pop();
         if (tilt != 0) dc.Pop();
         dc.Pop();
+        if (cel == Cel.Rub && state.Activity is Play.Pat or Play.Rub)
+            DrawPettingHand(dc, draw, state.PlayTime);
         DrawReaction(dc, draw, state);
         if (state.FacingLeft) dc.Pop();
     }
@@ -145,16 +139,12 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
                 return (At(Kick, state.Roam.Progress), 0, 0);
         }
 
-        if (state.Walking)
-        {
-            int index = CatGait.At(state.WalkDistance).Index;
-            return (new((Cel)((int)Cel.Walk0 + index)), 0, 0);
-        }
+        if (state.Walking) return (new(Cel.WalkBody), 0, 0);
         return (new(state.Pointer switch
         {
             PointerPose.Sniff => Cel.Sniff,
             PointerPose.Paw => Cel.PawOffer,
-            _ => state.WalkDistance > 0 ? (Cel)((int)Cel.Walk0 + CatGait.RestAt(state.WalkDistance)) : Cel.Stand
+            _ => state.WalkDistance > 0 ? Cel.WalkBody : Cel.Stand
         }), 0, 0);
     }
 
@@ -192,31 +182,20 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
         return new(cues[^1].Cel);
     }
 
-    private static void DrawWalk(DrawingContext dc, Cel cel, CatStepFrame step, double horizontalTravel)
+    private static void DrawPettingHand(DrawingContext dc, PetDrawing draw, double time)
     {
-        double shear = step.FootShift(horizontalTravel) / (CatGait.GroundY - LegTop);
-        if (Math.Abs(shear) < 0.0001)
-        {
-            DrawCel(dc, cel);
-            return;
-        }
-
-        // Keep the torso traveling with the window. The lower pose flexes around its planted paw.
-        dc.PushClip(WalkTop);
-        DrawCel(dc, cel);
-        dc.Pop();
-        dc.PushClip(WalkLegs);
-        dc.PushTransform(new MatrixTransform(new Matrix(1, 0, shear, 1, -LegTop * shear, 0)));
-        DrawCel(dc, cel);
+        double stroke = Math.Sin(time * 13);
+        dc.PushTransform(new TranslateTransform(85 + stroke * 7, 22 + Math.Cos(time * 13) * 1.8));
+        dc.PushTransform(new RotateTransform(-12 + stroke * 8));
+        const string outline = "#8B5F58";
+        draw.Shape(dc, "M8,-8 L20,-9 Q23,-9 23,-5 L23,5 Q23,7 20,7 L8,6 Z", "#9AD9C8", "#527F79", 1.2);
+        draw.Shape(dc, "M10,-7 Q7,-10 4,-10 L-7,-10 Q-10,-10 -10,-8 Q-10,-6 -6,-6 L-3,-6 L-14,-5 "
+            + "Q-17,-5 -17,-3 Q-17,-1 -14,-1 L-4,-2 L-15,0 Q-18,0 -18,2 Q-18,4 -15,4 L-4,2 "
+            + "L-14,5 Q-16,5 -16,7 Q-16,9 -13,9 L-3,6 Q-5,8 -3,10 Q-1,12 3,9 L10,5 Z",
+            "#FFE2BC", outline, 1.05);
+        draw.Shape(dc, "M10,-6 L10,5 M15,-6 L15,5", null, "#6DAE9F", 1.1);
         dc.Pop();
         dc.Pop();
-    }
-
-    private static RectangleGeometry Clip(Rect bounds)
-    {
-        var clip = new RectangleGeometry(bounds);
-        clip.Freeze();
-        return clip;
     }
 
     private static void DrawReaction(DrawingContext dc, PetDrawing draw, PetScene state)
@@ -267,9 +246,10 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
         const int columns = 6, width = 272, height = 244;
         var sheet = new BitmapImage(new Uri("pack://application:,,,/Assets/cat-atlas.png"));
         sheet.Freeze();
-        var frames = new BitmapSource[Enum.GetValues<Cel>().Length];
-        for (int i = 0; i < frames.Length; i++)
+        var frames = new BitmapSource[(int)Cel.Gather + 1];
+        foreach (var cel in Enum.GetValues<Cel>())
         {
+            int i = (int)cel;
             var frame = new CroppedBitmap(sheet, new Int32Rect(i % columns * width, i / columns * height, width, height));
             frame.Freeze();
             frames[i] = frame;

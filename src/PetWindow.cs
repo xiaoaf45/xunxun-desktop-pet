@@ -32,6 +32,7 @@ sealed class PetWindow : Window
     private readonly string? appearanceFile;
     private readonly DesktopRoam roam = new();
     private readonly CatPace catPace = new();
+    private readonly CatPointer catPointer = new();
     private readonly RoamTricks roamTricks = new();
     private readonly ScaleTransform petScale = new(1, 1, 70, 73);
     private const double AnchorX = 288;
@@ -205,8 +206,10 @@ sealed class PetWindow : Window
             }
             press = eventArgs.GetPosition(this);
             dragOffset = PointToScreen(press) - PointToScreen(new Point());
-            pressAction = pet.Activity == Play.Nap ? Play.Wake
-                : pet.PointerPose == PointerPose.Paw ? Play.HighFive : Play.Pat;
+            bool highFive = pet.PointerPose == PointerPose.Paw
+                && (pet.Appearance is not ISpritePetAppearance
+                    || CatPointer.HitsPaw(eventArgs.GetPosition(pet), pet.HighFiveContact(0)));
+            pressAction = pet.Activity == Play.Nap ? Play.Wake : highFive ? Play.HighFive : Play.Pat;
             dragging = false;
             pet.CaptureMouse();
             pet.Cursor = PetCursors.Pressed;
@@ -338,6 +341,7 @@ sealed class PetWindow : Window
         ReleaseHighFivePointer();
         pet.Appearance = appearance;
         catPace.Stop();
+        catPointer.Reset();
         UpdatePlayLabels();
         if (appearanceFile is not null) PetAppearancePreferences.Save(appearanceFile, appearance);
     }
@@ -520,8 +524,11 @@ sealed class PetWindow : Window
         var screen = Forms.Screen.FromPoint(new System.Drawing.Point((int)point.X, (int)point.Y));
         UpdateDesktop(elapsed, screen);
         var before = new Point(Left, Top);
-        UpdatePointerAndWalk(cursor, elapsed, frame, screen);
+        double pointerDistance = UpdatePointerAndWalk(cursor, elapsed, frame, screen);
         pet.AdvanceWalk((new Point(Left, Top) - before) / petScale.ScaleX);
+        if (pet.Appearance is ISpritePetAppearance && pet.Activity == Play.None && !dragging)
+            pet.PointerPose = catPointer.Pose(elapsed, pointerDistance,
+                pet.Walking, pet.IsMouseOver ? elapsed - lastHover : null);
     }
 
     private void MoveHighFivePointer()
@@ -583,12 +590,13 @@ sealed class PetWindow : Window
         new(work.Left + Math.Min(65, work.Width / 4), work.Top + Math.Min(71, work.Height / 4),
             Math.Max(1, work.Width - 130), Math.Max(1, work.Height - 155));
 
-    private void UpdatePointerAndWalk(System.Drawing.Point cursor, double elapsed, double frame, Forms.Screen screen)
+    private double UpdatePointerAndWalk(System.Drawing.Point cursor, double elapsed, double frame, Forms.Screen screen)
     {
         var pointer = DesktopPoint(new Point(cursor.X, cursor.Y));
         var position = new Point(Left + AnchorX, Top + AnchorY);
         Vector towardsPointer = pointer - position;
-        bool near = towardsPointer.LengthSquared < 125 * 125;
+        double pointerDistance = towardsPointer.LengthSquared;
+        bool near = pointerDistance < 125 * 125;
         var bounds = WalkBounds(workArea);
         var activeDisplay = new DesktopRoam.Display(screen.DeviceName, DesktopRect(screen.Bounds), bounds);
         var pointerScreen = Forms.Screen.FromPoint(cursor);
@@ -600,7 +608,7 @@ sealed class PetWindow : Window
             pointerArea.Contains(pointer) && (sameScreen || crossing is not null), elapsed);
         pet.LookAt = near || following ? towardsPointer : default;
         pet.PointerPose = PointerPose.None;
-        if (pet.Activity == Play.None && !dragging)
+        if (pet.Activity == Play.None && !dragging && pet.Appearance is not ISpritePetAppearance)
         {
             if (pet.IsMouseOver && elapsed - lastHover > 1.35)
                 pet.PointerPose = PointerPose.Paw;
@@ -620,7 +628,7 @@ sealed class PetWindow : Window
             // Keep the hit area stable under the cursor during an interaction.
             if (!inPlace && !pet.IsMouseCaptured && !dragging && !pet.IsMouseOver && !playTray.IsMouseOver)
                 ResizePet(DesktopRoam.ScaleFor(position, position, icons), frame);
-            return;
+            return pointerDistance;
         }
 
         var target = roam.Step(position, bounds, elapsed, frame, following ? pointer : null, icons,
@@ -635,11 +643,12 @@ sealed class PetWindow : Window
         bool moving = movement.LengthSquared >= (cat ? .000001 : .01);
         if (!cat || moving)
             ResizePet(DesktopRoam.ScaleFor(position, position + movement, icons), frame);
-        if (!moving) return;
+        if (!moving) return pointerDistance;
         Left += movement.X;
         Top += movement.Y;
         pet.Walking = true;
         if (!cat && Math.Abs(movement.X) > 0.25) pet.FacingLeft = movement.X < 0;
+        return pointerDistance;
     }
 
     private void ResizePet(double target, double frame)
