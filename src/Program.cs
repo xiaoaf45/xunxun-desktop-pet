@@ -70,6 +70,7 @@ static class Program
                 await BriefingSelfTest.Check(directory);
                 CheckHighFivePointer();
                 CheckCatWalk();
+                CheckCatTextureRotation();
                 CheckCatPace();
                 CheckCatActionAnchor();
                 CheckCatPointer();
@@ -291,6 +292,20 @@ static class Program
         Require(CatPointer.HitsPaw(new Point(98, 69), new Point(99, 69))
             && !CatPointer.HitsPaw(new Point(90, 20), new Point(99, 69)),
             "A click on the cat's head would trigger a high five instead of petting");
+    }
+
+    private static void CheckCatTextureRotation()
+    {
+        var ankle = new Point(73.5, 99);
+        var stripe = new Vector(8, -12);
+        foreach (double travel in new[] { -12.25, -3.5, 0, 3.5, 12.25 })
+        {
+            var turn = CatWalkRig.ShinRotation(ankle, 27, travel);
+            Require((turn.Transform(ankle) - ankle).Length < .0001
+                && Math.Abs(turn.Transform(stripe).Length - stripe.Length) < .0001
+                && Math.Abs(turn.Determinant - 1) < .0001,
+                "A walking shin was stretched or lost its paw contact");
+        }
     }
 
     private static void CheckCatPace()

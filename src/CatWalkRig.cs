@@ -7,42 +7,104 @@ namespace XunXun;
 
 static class CatWalkRig
 {
+    private sealed record LegLayer(CatLeg Slot, Geometry Shin, Geometry Paw, Point Ankle, double Length);
+
     private static readonly Rect Canvas = new(0, 0, PetArt.CanvasWidth, 122);
-    private static readonly Geometry Torso = Shape("M-2,-2 H138 V82 H95 Q90,84 83,84 L66,85 Q57,88 50,87 Q42,84 34,84 H-2 Z");
-    private static readonly Geometry NearHind = Shape("M31,74 Q43,70 53,75 L55,86 L44,94 L43,108 H22 V93 L26,85 Z");
-    private static readonly Geometry NearFore = Shape("M60,67 Q73,65 84,72 L83,83 L79,95 L85,99 V109 H64 L61,95 L59,82 Z");
-    private static readonly Geometry FarHind = Shape("M47,81 L61,82 L60,94 L64,100 L63,104 H45 L44,95 Z");
-    private static readonly Geometry FarFore = Shape("M83,79 L96,78 L96,90 L100,96 L108,99 V106 H85 L81,93 Z");
+    private static readonly Geometry Torso = Shape("M-2,-2 H138 V75 H97 C95,80 92,83.5 87,84 "
+        + "C82,84.5 80,85.2 76,85.4 C71,85.7 67,85.4 62,86.2 C55,88.3 51,88.8 45,86.8 "
+        + "C41,85.2 37,85 34,84 H-2 Z");
+    private static readonly Brush TorsoEdge = Feather();
+    private static readonly Pen FarForeJoint = JointPen();
+    private static readonly LegLayer[] Layers =
+    [
+        new(CatLeg.FarHind,
+            Shape("M47.5,80 Q54,80 59.5,84 L59,93.5 L61,98.5 Q56,101 48,100 L46,94 Z"),
+            Shape("M47.5,96 Q52,93.8 59,95.7 Q63.7,97.7 63.7,101 L62,104 H46 L45.7,100 Z"),
+            new(54, 97), 20),
+        new(CatLeg.FarFore,
+            Shape("M89.3,85 Q92,82.8 95.4,82.5 L96,89 L100.3,98.2 Q97,101 89.7,100 L86,93 L84.8,88.5 Q87,86 89.3,85 Z"),
+            Shape("M87.6,97.1 Q92.7,93.7 98.8,95.6 Q104.7,97.5 105.5,101 L105.2,107 H87 L85.3,101 Z"),
+            new(94, 98), 23),
+        new(CatLeg.NearHind,
+            Shape("M35.5,73.5 Q44,70.8 49.2,76.5 L50,84 Q43,89 39.7,94 L39.5,100.4 Q32,102 24.7,100.3 L24.7,92 L29.2,84.5 Z"),
+            Shape("M24,96.8 Q29,93.6 36,96 Q41,97.8 41.8,101.8 L41.2,106.5 H22.3 V100 Z"),
+            new(32, 98), 26),
+        new(CatLeg.NearFore,
+            Shape("M63.1,71 Q70,68 77.1,71.2 Q80,75 79.2,82.2 L78.6,97.8 Q74,101 65.4,100.1 L62.3,92 L61.4,82 Z"),
+            Shape("M64.8,99 Q70,95.4 77.4,96.9 Q83.7,97.3 84.7,102 L84.5,109 H64.1 L63.8,103 Z"),
+            new(73.5, 99), 27)
+    ];
 
     public static void Draw(DrawingContext dc, BitmapSource art, PetScene state)
     {
         double blend = state.GaitAmount;
+        if (blend <= 0)
+        {
+            dc.DrawImage(art, Canvas);
+            return;
+        }
+
         double body = .72 * Math.Sin(state.WalkDistance / CatGait.Stride * Math.Tau * 2) * blend;
-        Limb(dc, art, FarHind, CatGait.FootAt(state.WalkDistance, CatLeg.FarHind), 103, body, state);
-        Limb(dc, art, FarFore, CatGait.FootAt(state.WalkDistance, CatLeg.FarFore), 105, body, state);
-        Limb(dc, art, NearHind, CatGait.FootAt(state.WalkDistance, CatLeg.NearHind), 105, body, state);
-        Limb(dc, art, NearFore, CatGait.FootAt(state.WalkDistance, CatLeg.NearFore), 107, body, state);
+        foreach (var layer in Layers)
+            DrawLeg(dc, art, layer, state, body);
         dc.PushTransform(new TranslateTransform(0, body));
         dc.PushClip(Torso);
+        dc.PushOpacityMask(TorsoEdge);
+        dc.DrawImage(art, Canvas);
+        dc.Pop();
+        dc.Pop();
+        dc.Pop();
+    }
+
+    private static void DrawLeg(DrawingContext dc, BitmapSource art, LegLayer layer, PetScene state, double body)
+    {
+        var foot = CatGait.FootAt(state.WalkDistance, layer.Slot);
+        var offset = new Vector(foot.Forward * state.GaitAmount * state.HorizontalTravel, -foot.Lift * state.GaitAmount);
+        var rotation = ShinRotation(layer.Ankle, layer.Length, offset.X);
+        if (layer.Slot == CatLeg.FarFore)
+        {
+            // The unmarked shoulder is behind the chest and the textured part of the shin.
+            var shoulder = new Point(91, 79.4 + body);
+            var join = rotation.Transform(new Point(92, 88)) + offset;
+            dc.DrawLine(FarForeJoint, shoulder, join);
+        }
+        // The shin pivots at the ankle, and the paw moves independently with its original proportions.
+        dc.PushTransform(new TranslateTransform(offset.X, offset.Y));
+        dc.PushTransform(new MatrixTransform(rotation));
+        dc.PushClip(layer.Shin);
+        dc.DrawImage(art, Canvas);
+        dc.Pop();
+        dc.Pop();
+        dc.PushClip(layer.Paw);
         dc.DrawImage(art, Canvas);
         dc.Pop();
         dc.Pop();
     }
 
-    private static void Limb(DrawingContext dc, BitmapSource art, Geometry clip, CatFoot foot, double ground,
-        double body, PetScene state)
+    internal static Matrix ShinRotation(Point ankle, double length, double travel)
     {
-        // Flex only below the shoulder and hip. The upper pose covers the attachment seam.
-        const double socket = 81;
-        double length = ground - socket;
-        double shear = foot.Forward * state.GaitAmount * state.HorizontalTravel / length;
-        double shorten = (foot.Lift * state.GaitAmount + body) / length;
-        var transform = new Matrix(1, 0, shear, 1 - shorten, -shear * socket, body + shorten * socket);
-        dc.PushTransform(new MatrixTransform(transform));
-        dc.PushClip(clip);
-        dc.DrawImage(art, Canvas);
-        dc.Pop();
-        dc.Pop();
+        var matrix = Matrix.Identity;
+        double angle = -Math.Atan2(travel, length) * 180 / Math.PI;
+        matrix.RotateAt(angle, ankle.X, ankle.Y);
+        return matrix;
+    }
+
+    private static Pen JointPen()
+    {
+        var color = new LinearGradientBrush(Color.FromRgb(204, 142, 88), Color.FromRgb(222, 116, 43), 72);
+        var pen = new Pen(color, 7.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        pen.Freeze();
+        return pen;
+    }
+
+    private static Brush Feather()
+    {
+        var alpha = new LinearGradientBrush(Colors.White, Colors.Transparent, new Point(0, 84.1), new Point(0, 88.5))
+        {
+            MappingMode = BrushMappingMode.Absolute
+        };
+        alpha.Freeze();
+        return alpha;
     }
 
     private static Geometry Shape(string path)
