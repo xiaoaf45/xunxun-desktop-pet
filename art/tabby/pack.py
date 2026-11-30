@@ -1,0 +1,28 @@
+﻿"""Pack the transparent Blender renders and projected paw contacts into WPF resources."""
+
+import json
+import sys
+from pathlib import Path
+from PIL import Image, ImageOps
+
+source, target = map(Path, sys.argv[1:])
+manifest = json.loads((source / "clips.json").read_text())
+count = sum(length for _, length in manifest["clips"].values())
+width, height, columns = 272, 244, 12
+sheet = Image.new("RGBA", (columns * width, (count + columns - 1) // columns * height))
+for clip, (start, length) in manifest["clips"].items():
+    for i in range(length):
+        frame = ImageOps.mirror(
+            Image.open(source / f"{clip}-{i:02}.png").convert("RGBA")
+        )
+        assert frame.size == (width, height)
+        box = frame.getchannel("A").getbbox()
+        assert (
+            box and box[0] > 0 and box[1] > 0 and box[2] < width and box[3] < height
+        ), (clip, i, box)
+        slot = start + i
+        sheet.paste(frame, (slot % columns * width, slot // columns * height))
+sheet.save(target / "tabby-motion.png", optimize=True)
+(target / "tabby-motion.json").write_text(
+    json.dumps(manifest, indent=2) + "\n", encoding="utf8"
+)

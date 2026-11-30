@@ -1,200 +1,104 @@
 using System;
-using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 
 namespace XunXun;
 
 sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePetAppearance
 {
-    private enum Cel
+    private static double Ease(double x)
     {
-        Stand, Sit, Sniff, Rub, Paw, Jump, Stalk, Bat, Kick, Drag, Sleep, Wake, Stretch, Feed, Drink,
-        Paper, UmbrellaLook, UmbrellaRest, WalkBody,
-        PawOffer = 26, DrinkPause, PaperStep, Gather
+        x = Math.Clamp(x, 0, 1);
+        return x * x * (3 - 2 * x);
     }
 
-    private readonly record struct Cue(double At, Cel Cel);
-    private readonly record struct Sample(Cel From, Cel To, double Mix)
+    private static double RaisedPaw(double p) => .33 + .67 * Ease(p / .34) * Ease((1 - p) / .28);
+    public Point HighFiveContact(double progress) => TabbyMotion.Assets.Value.Paw(RaisedPaw(progress));
+
+    private readonly record struct Pose(string Clip, double Phase = 0, bool Loop = false, double Lift = 0);
+
+    private static Pose Jump(double phase, double height)
     {
-        public Sample(Cel cel) : this(cel, cel, 0) { }
-
-        public Cel Visible => Mix >= .5 ? To : From;
-
-        public double Amount(Cel cel) => From == To ? (From == cel ? 1 : 0)
-            : From == cel ? 1 - Mix : To == cel ? Mix : 0;
+        double air = Math.Clamp((phase - .15) / .70, 0, 1);
+        return new("Hop", phase, Lift: -height * 4 * air * (1 - air));
     }
 
-    private static readonly Lazy<BitmapSource[]> Atlas = new(LoadAtlas);
-    private static readonly Point PawDown = new(99, 69);
-    private static readonly Point PawUp = new(98, 64);
-    private static readonly Cue[] HighFive = [new(0, Cel.PawOffer), new(.22, Cel.PawOffer), new(.37, Cel.Paw),
-        new(.72, Cel.Paw), new(.93, Cel.PawOffer), new(1, Cel.PawOffer)];
-    private static readonly Cue[] Jump = [new(0, Cel.Stand), new(.16, Cel.Gather), new(.23, Cel.Jump),
-        new(.72, Cel.Jump), new(.79, Cel.Gather), new(1, Cel.Stand)];
-    private static readonly Cue[] Sleep = [new(0, Cel.Stand), new(.22, Cel.Sit), new(.50, Cel.Wake),
-        new(.91, Cel.Sleep), new(1, Cel.Sleep)];
-    private static readonly Cue[] Bat = [new(0, Cel.Stalk), new(.35, Cel.Bat), new(.57, Cel.Stalk),
-        new(.80, Cel.Bat), new(1, Cel.Stand)];
-    private static readonly Cue[] Kick = [new(0, Cel.Stalk), new(.28, Cel.Kick),
-        new(.82, Cel.Kick), new(1, Cel.Stand)];
-
-    private static readonly Dictionary<Play, Cue[]> Clips = new()
+    private static Pose SelectPose(PetScene s)
     {
-        [Play.Pat] = [new(0, Cel.Stand), new(.23, Cel.Rub), new(.76, Cel.Rub), new(1, Cel.Stand)],
-        [Play.Rub] = [new(0, Cel.Stand), new(.21, Cel.Rub), new(.84, Cel.Rub), new(1, Cel.Stand)],
-        [Play.Feed] = [new(0, Cel.Stand), new(.20, Cel.Sniff), new(.38, Cel.Feed), new(.83, Cel.Feed), new(1, Cel.Stand)],
-        [Play.Fetch] = [new(0, Cel.Stalk), new(.31, Cel.Stalk), new(.37, Cel.Jump), new(.62, Cel.Bat),
-            new(.79, Cel.Bat), new(1, Cel.Stand)],
-        [Play.Wake] = [new(0, Cel.Sleep), new(.31, Cel.Wake), new(.67, Cel.Stretch), new(1, Cel.Stand)],
-        [Play.Drink] = [new(0, Cel.Stand), new(.18, Cel.Sniff), new(.31, Cel.Drink), new(.86, Cel.Drink),
-            new(1, Cel.Stand)],
-        [Play.Stretch] = [new(0, Cel.Stand), new(.22, Cel.Wake), new(.42, Cel.Stretch),
-            new(.84, Cel.Stretch), new(1, Cel.Stand)],
-        [Play.Newspaper] = [new(0, Cel.Stand), new(.20, Cel.Sniff), new(.39, Cel.Paper),
-            new(.86, Cel.Paper), new(1, Cel.Stand)],
-        [Play.Umbrella] = [new(0, Cel.Stand), new(.18, Cel.UmbrellaLook), new(.50, Cel.UmbrellaLook),
-            new(.68, Cel.UmbrellaRest), new(.88, Cel.UmbrellaRest), new(1, Cel.Stand)]
-    };
-
-    public Point HighFiveContact(double progress)
-    {
-        double raised = At(HighFive, progress).Amount(Cel.Paw);
-        return PawDown + (PawUp - PawDown) * raised;
+        if (s.Dragging) return new("Drag", s.Time * 2.3, true, -4);
+        double p = Math.Clamp(s.PlayTime / s.Activity.Duration(), 0, 1);
+        double envelope = Ease(p / .24) * Ease((1 - p) / .22);
+        switch (s.Activity)
+        {
+            case Play.Pat: return new("Pet", p);
+            case Play.Rub: return new("Pet", p < .5 ? p * 1.82 : .91 - (p - .5) * 1.82);
+            case Play.Fetch: return new("Fetch", p);
+            case Play.Dance: return Jump(p * 3 % 1, 13);
+            case Play.Nap: return new("Rest", Ease(s.PlayTime / .65));
+            case Play.Wake: return p < .5 ? new("Rest", 1 - Ease(p * 2)) : new("Stretch", (p - .5) * 2);
+            case Play.Stretch: return new("Stretch", p);
+            case Play.HighFive: return new("Paw", RaisedPaw(p));
+            case Play.Feed:
+            case Play.Drink: return new("Sniff", envelope * (.83 + .17 * Math.Cos(s.PlayTime * 14)));
+            case Play.Newspaper: return new("Paw", envelope * .68);
+            case Play.Umbrella: return new("Sniff", envelope * .35);
+        }
+        switch (s.Roam.Trick)
+        {
+            case RoamTrick.Hop: return Jump(s.Roam.Progress * 2 % 1, 11);
+            case RoamTrick.Dribble: return new("Bat", s.Roam.Progress * 2 % 1);
+            case RoamTrick.Kick: return new("Kick", s.Roam.Progress);
+        }
+        if (s.Pointer == PointerPose.Paw) return new("Paw", RaisedPaw(0));
+        if (s.Pointer == PointerPose.Sniff) return new("Sniff", .64);
+        if (s.Walking || s.GaitAmount > .15)
+            return new(s.GaitAmount < .60 || s.HorizontalTravel < .45 ? "ShortWalk" : "Walk",
+                s.WalkDistance / TabbyMotion.Assets.Value.Stride, true);
+        return new("Stand");
     }
 
     public void DrawScene(DrawingContext dc, PetDrawing draw, PetScene state)
     {
-        var (sample, lift, tilt) = Scene(state);
+        var pose = SelectPose(state);
         if (state.FacingLeft) dc.PushTransform(new ScaleTransform(-1, 1, PetArt.CanvasWidth / 2, 0));
-
-        double air = Math.Clamp(-lift / 32, 0, 1);
         if (!state.Dragging)
-            draw.Oval(dc, 67, 107, 43 - 16 * air, 4 - 1.5 * air, "#26262541");
-
-        if (state.Activity == Play.Fetch && sample.Amount(Cel.Jump) > 0)
-        {
-            dc.PushOpacity(sample.Amount(Cel.Jump));
-            draw.Oval(dc, 113, 101, 6.2, 6.2, "#9650AF", "#653483", 1);
-            draw.Oval(dc, 111, 99, 1.7, 1.35, "#DDA7E8");
-            dc.Pop();
-        }
-
-        dc.PushTransform(new TranslateTransform(0, lift));
-        if (tilt != 0) dc.PushTransform(new RotateTransform(tilt, 68, state.Dragging ? 65 : 106));
-        double breath = sample.Amount(Cel.Sleep) * Math.Sin(state.Time * 2.9) * .022
-            + sample.Amount(Cel.Stand) * Math.Sin(state.Time * 2.7) * .008
-            + sample.Amount(Cel.Rub) * Math.Sin(state.PlayTime * 11) * .02
-            + sample.Amount(Cel.Drink) * Math.Sin(state.PlayTime * 11) * .006;
-        if (breath != 0) dc.PushTransform(new ScaleTransform(1, 1 + breath, 68, 107));
-
-        var cel = sample.Visible;
-        if (cel == Cel.WalkBody)
-            CatWalkRig.Draw(dc, Atlas.Value[(int)Cel.WalkBody], state);
-        else
-            DrawCel(dc, cel);
-
-        if (breath != 0) dc.Pop();
-        if (tilt != 0) dc.Pop();
-        dc.Pop();
-        if (cel == Cel.Rub && state.Activity is Play.Pat or Play.Rub)
-            DrawPettingHand(dc, draw, state.PlayTime);
+            draw.Oval(dc, 67, 108, 34 + pose.Lift * .48, 3.1, "#26262541");
+        bool breathing = pose.Clip == "Stand" || (pose.Clip == "Rest" && pose.Phase >= .99);
+        if (breathing)
+            dc.PushTransform(new ScaleTransform(1, 1 + .005 * Math.Sin(state.Time * 2.6), 67, 108));
+        dc.DrawImage(TabbyMotion.Assets.Value.Frame(pose.Clip, pose.Phase, pose.Loop),
+            new Rect(0, pose.Lift, PetArt.CanvasWidth, 122));
+        if (breathing) dc.Pop();
+        if (!state.Dragging) DrawProp(dc, draw, state);
         DrawReaction(dc, draw, state);
         if (state.FacingLeft) dc.Pop();
     }
 
-    private static (Sample Pose, double Lift, double Tilt) Scene(PetScene state)
+    private static void DrawProp(DrawingContext dc, PetDrawing draw, PetScene s)
     {
-        if (state.Dragging)
-            return (new(Cel.Drag), -5 - Math.Abs(Math.Sin(state.Time * 13)) * 4, Math.Sin(state.Time * 17) * 8);
-        if (state.Activity == Play.Nap)
-            return (At(Sleep, Math.Clamp(state.PlayTime / .76, 0, 1)), 0, 0);
-
-        if (state.Activity != Play.None)
+        double p = Math.Clamp(s.PlayTime / s.Activity.Duration(), 0, 1);
+        double visible = Ease(p / .15) * Ease((1 - p) / .18);
+        dc.PushOpacity(visible);
+        switch (s.Activity)
         {
-            double progress = Math.Clamp(state.PlayTime / state.Activity.Duration(), 0, 1);
-            if (state.Activity == Play.HighFive) return (At(HighFive, progress), 0, 0);
-            if (state.Activity == Play.Dance)
-                return Leap(progress * 3 % 1, 17);
-            if (Clips.TryGetValue(state.Activity, out var clip))
-            {
-                var sample = At(clip, progress);
-                if (state.Activity == Play.Drink && sample.Amount(Cel.Drink) == 1)
-                    sample = Alternate(Cel.Drink, Cel.DrinkPause, state.PlayTime, .36);
-                if (state.Activity == Play.Newspaper && sample.Amount(Cel.Paper) == 1)
-                    sample = Alternate(Cel.Paper, Cel.PaperStep, state.PlayTime, .51);
-                double flight = state.Activity == Play.Fetch ? Flight(progress, .31, .63, 16) * sample.Amount(Cel.Jump) : 0;
-                return (sample, flight, 0);
-            }
+            case Play.Drink:
+            case Play.Feed:
+                double y = 80 - 20 * visible;
+                dc.PushTransform(new TranslateTransform(94, y));
+                draw.Shape(dc, "M-8,-2 Q-7,6 -3,7 L4,7 Q8,5 9,-2 Z", "#83BFB8", "#507E7C", .9);
+                draw.Oval(dc, .5, -2, 8.5, 2.4, s.Activity == Play.Drink ? "#BFEBF4" : "#BA8255", "#507E7C", .8);
+                if (s.Activity == Play.Feed) draw.Oval(dc, 1, -3.5, 2.7, 1.7, "#D69B64");
+                dc.Pop();
+                break;
+            case Play.Newspaper:
+                draw.Shape(dc, "M82,76 L105,72 L108,88 L85,92 Z", "#FFF3D9", "#8C775F", 1);
+                draw.Shape(dc, "M87,80 L101,77 M88,83 L101,80 M89,87 L98,85", null, "#958677", 1);
+                break;
+            case Play.Umbrella:
+                draw.Shape(dc, "M96,17 L96,78 Q97,82 101,79", null, "#806748", 1.6);
+                draw.Shape(dc, "M61,18 Q89,-8 121,18 Q113,14 106,19 Q98,14 90,19 Q81,14 74,19 Q66,16 61,18 Z", "#AFDDD6", "#719E95", 1);
+                break;
         }
-
-        switch (state.Roam.Trick)
-        {
-            case RoamTrick.Hop:
-                return Leap(state.Roam.Progress * 2 % 1, 14);
-            case RoamTrick.Dribble:
-                return (At(Bat, state.Roam.Progress), 0, 0);
-            case RoamTrick.Kick:
-                return (At(Kick, state.Roam.Progress), 0, 0);
-        }
-
-        if (state.Walking) return (new(Cel.WalkBody), 0, 0);
-        return (new(state.Pointer switch
-        {
-            PointerPose.Sniff => Cel.Sniff,
-            PointerPose.Paw => Cel.PawOffer,
-            _ => state.WalkDistance > 0 ? Cel.WalkBody : Cel.Stand
-        }), 0, 0);
-    }
-
-    private static (Sample, double, double) Leap(double progress, double height)
-    {
-        var sample = At(Jump, progress);
-        return (sample, Flight(progress, .18, .77, height) * sample.Amount(Cel.Jump), 0);
-    }
-
-    private static Sample Alternate(Cel first, Cel second, double elapsed, double period)
-    {
-        double phase = elapsed % period / period;
-        double blend = Math.Clamp(1 - Math.Abs(phase - .5) * 4, 0, 1);
-        return new(first, second, blend);
-    }
-
-    private static double Flight(double progress, double start, double end, double height)
-    {
-        double t = Math.Clamp((progress - start) / (end - start), 0, 1);
-        return -4 * height * t * (1 - t);
-    }
-
-    private static Sample At(Cue[] cues, double progress)
-    {
-        for (int i = 1; i < cues.Length; i++)
-        {
-            if (progress >= cues[i].At) continue;
-            var from = cues[i - 1];
-            var to = cues[i];
-            if (from.Cel == to.Cel) return new(from.Cel);
-            double span = Math.Min(.075, to.At - from.At);
-            double t = Math.Clamp(1 - (to.At - progress) / span, 0, 1);
-            return new(from.Cel, to.Cel, t * t * (3 - 2 * t));
-        }
-        return new(cues[^1].Cel);
-    }
-
-    private static void DrawPettingHand(DrawingContext dc, PetDrawing draw, double time)
-    {
-        double stroke = Math.Sin(time * 13);
-        dc.PushTransform(new TranslateTransform(85 + stroke * 7, 22 + Math.Cos(time * 13) * 1.8));
-        dc.PushTransform(new RotateTransform(-12 + stroke * 8));
-        const string outline = "#8B5F58";
-        draw.Shape(dc, "M8,-8 L20,-9 Q23,-9 23,-5 L23,5 Q23,7 20,7 L8,6 Z", "#9AD9C8", "#527F79", 1.2);
-        draw.Shape(dc, "M10,-7 Q7,-10 4,-10 L-7,-10 Q-10,-10 -10,-8 Q-10,-6 -6,-6 L-3,-6 L-14,-5 "
-            + "Q-17,-5 -17,-3 Q-17,-1 -14,-1 L-4,-2 L-15,0 Q-18,0 -18,2 Q-18,4 -15,4 L-4,2 "
-            + "L-14,5 Q-16,5 -16,7 Q-16,9 -13,9 L-3,6 Q-5,8 -3,10 Q-1,12 3,9 L10,5 Z",
-            "#FFE2BC", outline, 1.05);
-        draw.Shape(dc, "M10,-6 L10,5 M15,-6 L15,5", null, "#6DAE9F", 1.1);
-        dc.Pop();
         dc.Pop();
     }
 
@@ -230,30 +134,4 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
         dc.Pop();
     }
 
-    private static void DrawCel(DrawingContext dc, Cel cel)
-    {
-        double x = cel switch
-        {
-            Cel.UmbrellaLook => 6.3,
-            Cel.UmbrellaRest => -10,
-            _ => 0
-        };
-        dc.DrawImage(Atlas.Value[(int)cel], new Rect(x, 0, PetArt.CanvasWidth, 122));
-    }
-
-    private static BitmapSource[] LoadAtlas()
-    {
-        const int columns = 6, width = 272, height = 244;
-        var sheet = new BitmapImage(new Uri("pack://application:,,,/Assets/cat-atlas.png"));
-        sheet.Freeze();
-        var frames = new BitmapSource[(int)Cel.Gather + 1];
-        foreach (var cel in Enum.GetValues<Cel>())
-        {
-            int i = (int)cel;
-            var frame = new CroppedBitmap(sheet, new Int32Rect(i % columns * width, i / columns * height, width, height));
-            frame.Freeze();
-            frames[i] = frame;
-        }
-        return frames;
-    }
 }

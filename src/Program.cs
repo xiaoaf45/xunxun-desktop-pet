@@ -50,6 +50,7 @@ static class Program
 
     private static int SelfTest(string directory)
     {
+        directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(directory);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var window = new PetWindow(preview: true);
@@ -70,7 +71,7 @@ static class Program
                 await BriefingSelfTest.Check(directory);
                 CheckHighFivePointer();
                 CheckCatWalk();
-                CheckCatTextureRotation();
+                SaveCatMotionPreview(directory);
                 CheckCatPace();
                 CheckCatActionAnchor();
                 CheckCatPointer();
@@ -252,29 +253,63 @@ static class Program
 
     private static void CheckCatWalk()
     {
-        var legs = Enum.GetValues<CatLeg>();
-        foreach (var leg in legs)
+        var atlas = TabbyMotion.Assets.Value;
+        Require(atlas.Stride > 20 && atlas.Stride < 25, "Unexpected projected walk stride");
+        foreach (var clip in new[] { "Walk", "ShortWalk", "Drag" })
         {
-            double touchdown = CatGait.Stride * (int)leg / 4;
-            var approaching = CatGait.FootAt(touchdown - .2, leg);
-            var earlySupport = CatGait.FootAt(touchdown + 1, leg);
-            var lateSupport = CatGait.FootAt(touchdown + 14, leg);
-            Require(!approaching.Planted && earlySupport.Planted && lateSupport.Planted
-                && Math.Abs(earlySupport.Forward - lateSupport.Forward - 13) < .0001,
-                "A cat paw did not land in sequence or remain planted as the body moved");
-            var repeated = CatGait.FootAt(touchdown + CatGait.Stride + 1, leg);
-            Require(repeated.Planted && Math.Abs(repeated.Forward - earlySupport.Forward) < .0001,
-                "A cat paw lost its phase after a full cycle");
+            Require(atlas.Frame(clip, 0, true) == atlas.Frame(clip, 1, true)
+                && atlas.Frame(clip, .25, true) != atlas.Frame(clip, .5, true),
+                $"{clip} lost its loop or gait phases");
         }
-        for (int i = 0; i < 128; i++)
-            Require(legs.Count(leg => CatGait.FootAt(i * CatGait.Stride / 128, leg).Planted) >= 2,
-                "The cat did not keep enough feet on the ground");
+        foreach (var clip in new[] { "Bat", "Kick", "Pet", "Fetch", "Rest", "Hop", "Stretch", "Paw", "Sniff" })
+            Require(atlas.Frame(clip, .5) != atlas.Frame(clip, 0)
+                && atlas.Frame(clip, 1).PixelWidth == 272, $"{clip} is missing its action frames");
+        for (int i = 0; i <= 11; i++)
+        {
+            var pad = atlas.Paw(i / 11d);
+            var frame = atlas.Frame("Paw", i / 11d);
+            var pixel = new byte[4];
+            frame.CopyPixels(new Int32Rect((int)(2 * pad.X), (int)(2 * pad.Y), 1, 1), pixel, 4, 0);
+            Require(pixel[3] > 127, "The high-five target left the rendered paw");
+        }
         var pet = new PetArt();
         pet.AdvanceWalk(new Vector(3, 4));
         pet.AdvanceWalk(default);
         Require(pet.WalkDistance == 5, "Idle time advanced the cat gait");
         pet.AdvanceWalk(new Vector(1, 0));
         Require(pet.WalkDistance == 6, "The cat skipped to another gait phase when resuming");
+    }
+
+    private static void SaveCatMotionPreview(string directory)
+    {
+        const int width = 272, height = 244, count = 32;
+        var cat = new CatAppearance();
+        var draw = new PetDrawing();
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            for (int i = 0; i < count; i++)
+            {
+                double phase = i / (double)count;
+                for (int row = 0; row < 3; row++)
+                {
+                    var s = new PetScene(row == 2 ? Play.Pat : Play.None, phase,
+                        phase * Play.Pat.Duration(), row == 1 ? new RoamPose(RoamTrick.Kick, phase) : default,
+                        PointerPose.None, false, false, row == 0, phase * TabbyMotion.Assets.Value.Stride, 1, 1);
+                    dc.PushTransform(new TranslateTransform(i % 8 * width, (row * 4 + i / 8) * height));
+                    dc.PushTransform(new ScaleTransform(2, 2));
+                    cat.DrawScene(dc, draw, s);
+                    dc.Pop();
+                    dc.Pop();
+                }
+            }
+        }
+        var image = new RenderTargetBitmap(8 * width, 12 * height, 96, 96, PixelFormats.Pbgra32);
+        image.Render(visual);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        using var output = File.Create(Path.Combine(directory, "tabby-motion-preview.png"));
+        encoder.Save(output);
     }
 
     private static void CheckCatPointer()
@@ -292,20 +327,6 @@ static class Program
         Require(CatPointer.HitsPaw(new Point(98, 69), new Point(99, 69))
             && !CatPointer.HitsPaw(new Point(90, 20), new Point(99, 69)),
             "A click on the cat's head would trigger a high five instead of petting");
-    }
-
-    private static void CheckCatTextureRotation()
-    {
-        var ankle = new Point(73.5, 99);
-        var stripe = new Vector(8, -12);
-        foreach (double travel in new[] { -12.25, -3.5, 0, 3.5, 12.25 })
-        {
-            var turn = CatWalkRig.ShinRotation(ankle, 27, travel);
-            Require((turn.Transform(ankle) - ankle).Length < .0001
-                && Math.Abs(turn.Transform(stripe).Length - stripe.Length) < .0001
-                && Math.Abs(turn.Determinant - 1) < .0001,
-                "A walking shin was stretched or lost its paw contact");
-        }
     }
 
     private static void CheckCatPace()
@@ -766,7 +787,7 @@ static class Program
                         Play.Stretch => (1.42, "伸懒腰"),
                         Play.Umbrella => (2.03, "躲到伞下"),
                         _ when performance.Trick == RoamTrick.Dribble => (time, "拨球"),
-                        _ when performance.Trick == RoamTrick.Kick => (time, "抱球蹬腿"),
+                        _ when performance.Trick == RoamTrick.Kick => (time, "挥爪踢球"),
                         _ => (time, label)
                     };
                 double x = 20 + i % columns * 202;
