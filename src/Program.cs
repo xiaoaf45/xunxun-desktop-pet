@@ -66,6 +66,7 @@ static class Program
                 CheckT3Completion();
                 CheckWellness(directory);
                 CheckTaskInbox(directory);
+                CheckWindowLayouts();
                 await BriefingSelfTest.Check(directory);
                 CheckHighFivePointer();
                 var iconBounds = await Task.Run(DesktopIcons.Read).WaitAsync(TimeSpan.FromSeconds(6));
@@ -116,7 +117,7 @@ static class Program
                 window.OpenButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Require(window.Current == stale, "A failed jump discarded the reminder");
                 File.WriteAllText(Path.Combine(directory, "self-test.txt"),
-                    "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, briefing sources and scheduling B01–B10, noon weather notices B16, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
+                    "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, five-reminder layout and panel placement, briefing sources and scheduling B01–B10, noon weather notices B16, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
                     + (nativeCrossing ? "PASS: two physical displays crossed using replayed pointer positions. " : "")
                     + $"Desktop icon bounds read: {iconBounds.Length}. "
                     + (activated ? "PASS: native foreground." : "UNVERIFIED: Windows did not grant foreground to automated run."));
@@ -497,6 +498,23 @@ static class Program
             stop.Cancel();
             await listener;
         }
+    }
+
+    private static void CheckWindowLayouts()
+    {
+        var workArea = new Rect(-1200, 26, 1200, 516);
+        var sizes = new[] { 138, 107, 145, 117, 102 }.Select(height => new Size(328, height)).ToArray();
+        Require(ReminderStack.TryLayout(workArea, sizes, out var slots) && slots.Length == ReminderStack.Capacity
+            && slots.All(workArea.Contains) && slots[0].Left != slots[^1].Left
+            && slots.Select((slot, index) => slots.Skip(index + 1).All(other => !slot.IntersectsWith(other))).All(clear => clear),
+            "Reminder stack overlapped or escaped a short secondary display");
+        Require(!ReminderStack.TryLayout(new Rect(0, 0, 350, 250), sizes, out _),
+            "Reminder stack accepted more cards than fit");
+        var wide = new Rect(0, 0, 1366, 720);
+        var first = new Rect(PetTheme.PanelPosition(wide, new Size(555, 530), []), new Size(555, 530));
+        var second = new Rect(PetTheme.PanelPosition(wide, new Size(514, 490), [first]), new Size(514, 490));
+        Require(wide.Contains(first) && wide.Contains(second) && !first.IntersectsWith(second),
+            "Two panels that fit beside each other were stacked");
     }
 
     private static void SavePreview(PetWindow window, string path)

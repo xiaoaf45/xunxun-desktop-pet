@@ -9,14 +9,17 @@ namespace XunXun;
 
 static class BriefingSettingsWindow
 {
-    public static BriefingOptions? Edit(Window owner, BriefingOptions options, BriefingClient client,
-        CancellationToken token)
+    public static Window Open(Window owner, BriefingOptions options, BriefingClient client,
+        CancellationToken token, Action<BriefingOptions> saveOptions)
     {
-        using var search = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var search = CancellationTokenSource.CreateLinkedTokenSource(token);
         var body = new StackPanel();
-        var (automatic, time) = ScheduleRow(body, "每天推送简报", options.Enabled, options.Time);
-        var (recap, recapTime) = ScheduleRow(body, "今日任务小结", options.Recap, options.RecapTime);
-        var weather = AddCheck(body, $"出门天气 · 每天 {BriefingSchedule.WeatherTime} 检查", options.Weather);
+        var schedules = new StackPanel();
+        var (automatic, time) = ScheduleRow(schedules, "每天推送简报", options.Enabled, options.Time);
+        var (recap, recapTime) = ScheduleRow(schedules, "今日任务小结", options.Recap, options.RecapTime);
+        body.Children.Add(PetTheme.Tile(schedules));
+        var weatherFields = new StackPanel();
+        var weather = AddCheck(weatherFields, $"出门天气 · 每天 {BriefingSchedule.WeatherTime} 检查", options.Weather);
         var cityRow = new DockPanel { Margin = new Thickness(0, 4, 0, 6) };
         var lookup = PetWindow.Action("搜索城市", false);
         lookup.Margin = new Thickness(8, 0, 0, 0);
@@ -24,7 +27,7 @@ static class BriefingSettingsWindow
         cityRow.Children.Add(lookup);
         var query = Input("城市名称", "", 75);
         cityRow.Children.Add(query);
-        body.Children.Add(cityRow);
+        weatherFields.Children.Add(cityRow);
         var choices = new ComboBox { Padding = new Thickness(5, 3, 5, 3), DisplayMemberPath = nameof(BriefingCity.Label),
             Margin = new Thickness(0, 0, 0, 9) };
         AutomationProperties.SetName(choices, "已选城市");
@@ -34,30 +37,30 @@ static class BriefingSettingsWindow
             choices.SelectedIndex = 0;
         }
         else choices.Visibility = Visibility.Collapsed;
-        body.Children.Add(choices);
+        weatherFields.Children.Add(choices);
         var cityStatus = PetWindow.Label("", 11, "#CBC9E0");
         cityStatus.Visibility = Visibility.Collapsed;
         cityStatus.TextWrapping = TextWrapping.Wrap;
-        body.Children.Add(cityStatus);
-        var releases = AddCheck(body, "Claude Code 和 Codex 正式版", options.Releases);
-        var github = AddCheck(body, "GitHub 主题 Top 3", options.Github);
-        var topic = AddInput(body, "GitHub 主题", options.Topic, 35);
-        var news = AddCheck(body, "前沿 AI 资讯", options.News);
-        var keywords = AddInput(body, "资讯关键词（用逗号分隔，可留空）", options.Keywords, 160);
+        weatherFields.Children.Add(cityStatus);
+        body.Children.Add(PetTheme.Tile(weatherFields));
+        var feeds = new StackPanel();
+        var releases = AddCheck(feeds, "Claude Code 和 Codex 正式版", options.Releases);
+        var github = AddCheck(feeds, "GitHub 主题 Top 3", options.Github);
+        var topic = AddInput(feeds, "GitHub 主题", options.Topic, 35);
+        var news = AddCheck(feeds, "前沿 AI 资讯", options.News);
+        var keywords = AddInput(feeds, "资讯关键词（用逗号分隔，可留空）", options.Keywords, 160);
+        body.Children.Add(PetTheme.Tile(feeds));
         var error = PetWindow.Label("", 12, "#FFC185");
         error.TextWrapping = TextWrapping.Wrap;
         error.Visibility = Visibility.Collapsed;
         body.Children.Add(error);
 
-        var scroll = new StackPanel();
-        scroll.Children.Add(new ScrollViewer { Content = body, MaxHeight = 460, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var save = PetWindow.Action("保存", true);
         save.IsDefault = true;
         var cancel = PetWindow.Action("取消", false);
-        cancel.IsCancel = true;
-        var dialog = HookSetupWindow.Create(owner, "巡巡 · 订阅设置", "订阅设置", "定时推送只补发当天，并在本机保存简报。", scroll, save, cancel);
-        dialog.Closed += (_, _) => search.Cancel();
-        BriefingOptions? result = null;
+        var dialog = PetTheme.CreateWindow(owner, "巡巡 · 订阅设置", "订阅设置", null, body, save, cancel);
+        dialog.Closed += (_, _) => { search.Cancel(); search.Dispose(); };
+        cancel.Click += (_, _) => dialog.Close();
 
         lookup.Click += async (_, _) =>
         {
@@ -113,7 +116,7 @@ static class BriefingSettingsWindow
                 error.Visibility = Visibility.Visible;
                 return;
             }
-            result = new BriefingOptions(automatic.IsChecked == true, briefAt, weather.IsChecked == true,
+            var result = new BriefingOptions(automatic.IsChecked == true, briefAt, weather.IsChecked == true,
                 choices.SelectedItem as BriefingCity ?? options.City, releases.IsChecked == true, github.IsChecked == true,
                 slug, news.IsChecked == true, keywords.Text, recap.IsChecked == true, recapAt).Normalize();
             if (result.Enabled && !result.DigestSources().Any())
@@ -122,10 +125,11 @@ static class BriefingSettingsWindow
                 error.Visibility = Visibility.Visible;
                 return;
             }
-            dialog.DialogResult = true;
+            saveOptions(result);
+            dialog.Close();
         };
-        if (dialog.ShowDialog() != true) return null;
-        return result;
+        dialog.Show();
+        return dialog;
     }
 
     private static (CheckBox, TextBox) ScheduleRow(Panel parent, string label, bool enabled, string time)

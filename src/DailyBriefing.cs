@@ -30,9 +30,8 @@ sealed class DailyBriefing : IDisposable
     private StackPanel? sections;
     private Button? refreshButton;
     private TextBlock? status;
-    private Window? popup;
-    private long popupOpenedAt;
-    private bool editing;
+    private readonly List<ReminderPopup> popups = [];
+    private Window? editor;
     private bool disposed;
 
     public DailyBriefing(PetWindow pet, TaskInbox inbox, Func<bool> canShow, Action openInbox,
@@ -59,29 +58,24 @@ sealed class DailyBriefing : IDisposable
     internal void Tick(DateTimeOffset now, bool active)
     {
         if (disposed) return;
-        bool available = active && canShow() && viewer is not { IsVisible: true };
-        if (popup is not null)
+        if (!active || !canShow())
         {
-            if (!available || Stopwatch.GetElapsedTime(popupOpenedAt).TotalSeconds >= PetWindow.NoticeDurationSeconds)
-                SuspendPopup();
+            SuspendPopup();
             return;
         }
-        if (!available) return;
+        if (!pet.HasReminderSpace) return;
 
         var day = BriefingSchedule.Day(now);
         if (BriefingSchedule.IsDue(options.Recap, options.RecapTime, state.RecapDay, now))
         {
+            var recap = TaskRecap.From(inbox.Entries, now);
+            if (recap.HasWork && !Announce("今日任务小结", recap.Copy, "打开任务收件箱", openInbox, "#8FE5CD"))
+                return;
             state = state with { RecapDay = day };
             SaveState();
-            var recap = TaskRecap.From(inbox.Entries, now);
-            if (recap.HasWork)
-            {
-                Announce("今日任务小结", recap.Copy, "打开任务收件箱", openInbox);
-                return;
-            }
         }
 
-        if (request is not null) return;
+        if (request is not null || !pet.HasReminderSpace) return;
         if (BriefingSchedule.IsDue(options.HasWeather, BriefingSchedule.WeatherTime, state.WeatherDay, now))
         {
             if (state.WeatherFetchDay != day)
@@ -90,16 +84,13 @@ sealed class DailyBriefing : IDisposable
                 return;
             }
             var weather = BriefingSchedule.BuildWeather(options, state, now);
+            if (weather is not null && !Announce("出门天气", weather.Copy, "查看天气", Show, "#92D4FF",
+                weather.Rain ? Play.Umbrella : Play.None)) return;
             state = state with { WeatherDay = day };
             SaveState();
-            if (weather is not null)
-            {
-                Announce("出门天气", weather.Copy, "查看天气", Show, weather.Rain ? Play.Umbrella : Play.None);
-                return;
-            }
         }
 
-        if (!BriefingSchedule.IsDue(options.Enabled, options.Time, state.ShownDay, now)) return;
+        if (!pet.HasReminderSpace || !BriefingSchedule.IsDue(options.Enabled, options.Time, state.ShownDay, now)) return;
         var sources = options.DigestSources().ToArray();
         if (sources.Length == 0) return;
         if (state.FetchDay != day)
@@ -108,10 +99,9 @@ sealed class DailyBriefing : IDisposable
             return;
         }
         var note = BriefingSchedule.Build(options, state, now);
+        if (note.Copy.Length > 0 && !Announce("每日简报", note.Copy, "查看简报", Show, "#C5B6FF", Play.Newspaper)) return;
         state = state with { ShownDay = day, Seen = note.Seen };
         SaveState();
-        if (note.Copy.Length > 0)
-            Announce("每日简报", note.Copy, "查看简报", Show, Play.Newspaper);
     }
 
     internal Task Refresh(DateTimeOffset now) => Refresh(now, options.Sources().ToArray());
@@ -142,7 +132,6 @@ sealed class DailyBriefing : IDisposable
 
     public void Show()
     {
-        SuspendPopup();
         if (viewer is { IsVisible: true })
         {
             viewer.Activate();
@@ -166,7 +155,7 @@ sealed class DailyBriefing : IDisposable
         body.Children.Add(new ScrollViewer { Content = sections, MaxHeight = 405,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var close = PetWindow.Action("关闭", true);
-        var dialog = HookSetupWindow.Create(pet, "巡巡 · 每日简报", "每日简报", null, body, close, width: 565);
+        var dialog = PetTheme.CreateWindow(pet, "巡巡 · 每日简报", "每日简报", null, body, close, width: 555, accent: "#C5B6FF");
         viewer = dialog;
         close.Click += (_, _) => dialog.Close();
         dialog.Closed += (_, _) => { viewer = null; sections = null; status = null; refreshButton = null; };
@@ -176,28 +165,29 @@ sealed class DailyBriefing : IDisposable
 
     private void Configure()
     {
-        if (editing || viewer is null) return;
-        editing = true;
-        try
+        if (viewer is null) return;
+        if (editor is { IsVisible: true }) { editor.Activate(); return; }
+        editor = BriefingSettingsWindow.Open(viewer, options, client, lifetime.Token, SaveOptions);
+        editor.Closed += (_, _) => editor = null;
+    }
+
+    private void SaveOptions(BriefingOptions updated)
+    {
+        if (updated == options) return;
+        bool changedWeather = options.HasWeather != updated.HasWeather
+            || options.Key(BriefingSource.Weather) != updated.Key(BriefingSource.Weather);
+        bool changedDigest = !options.DigestSources().Select(options.Key)
+            .SequenceEqual(updated.DigestSources().Select(updated.Key));
+        options = updated;
+        LocalState.Write(optionsFile, options);
+        if (changedWeather || changedDigest)
         {
-            var updated = BriefingSettingsWindow.Edit(viewer, options, client, lifetime.Token);
-            if (updated is null || updated == options) return;
-            bool changedWeather = options.HasWeather != updated.HasWeather
-                || options.Key(BriefingSource.Weather) != updated.Key(BriefingSource.Weather);
-            bool changedDigest = !options.DigestSources().Select(options.Key)
-                .SequenceEqual(updated.DigestSources().Select(updated.Key));
-            options = updated;
-            LocalState.Write(optionsFile, options);
-            if (changedWeather || changedDigest)
-            {
-                request?.Cancel();
-                if (changedWeather) state = state with { WeatherFetchDay = null };
-                if (changedDigest) state = state with { FetchDay = null };
-                SaveState();
-            }
-            Render();
+            request?.Cancel();
+            if (changedWeather) state = state with { WeatherFetchDay = null };
+            if (changedDigest) state = state with { FetchDay = null };
+            SaveState();
         }
-        finally { editing = false; }
+        Render();
     }
 
     private void Render()
@@ -304,11 +294,7 @@ sealed class DailyBriefing : IDisposable
         DockPanel.SetDock(open, Dock.Right);
         layout.Children.Add(open);
         layout.Children.Add(body);
-        section.Children.Add(new Border
-        {
-            Child = layout, Background = PetWindow.ColorBrush("#302E49"), CornerRadius = new CornerRadius(9),
-            Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 3, 0, 0)
-        });
+        section.Children.Add(PetTheme.Tile(layout));
     }
 
     private static void Message(Panel parent, string text)
@@ -319,38 +305,28 @@ sealed class DailyBriefing : IDisposable
         parent.Children.Add(label);
     }
 
-    private void Announce(string title, string copy, string action, Action open, Play animation = Play.None)
+    private bool Announce(string title, string copy, string action, Action open, string accent, Play animation = Play.None)
     {
-        var body = new StackPanel();
-        body.Children.Add(PetWindow.Label(title, 17, "#FFFAEE", true));
-        var text = PetWindow.Label(copy, 12, "#D1D0E3");
-        text.TextWrapping = TextWrapping.Wrap;
-        text.Margin = new Thickness(0, 7, 0, 9);
-        body.Children.Add(text);
+        ReminderPopup? popup = null;
+        var view = new ReminderView(accent, () => popup?.Close(), wrap: true);
+        view.Category.Text = title == "出门天气" ? "天气提醒" : title;
+        int lineBreak = title == "出门天气" ? copy.IndexOf('\n') : -1;
+        view.Heading.Text = lineBreak >= 0 ? copy[..lineBreak] : title;
+        view.Detail.Text = lineBreak >= 0 ? copy[(lineBreak + 1)..] : copy;
         var go = PetWindow.Action(action, true);
-        go.HorizontalAlignment = HorizontalAlignment.Left;
-        go.Click += (_, _) => { SuspendPopup(); open(); };
-        body.Children.Add(go);
-        var card = new Border
-        {
-            Child = body, Width = 325, Padding = new Thickness(14), CornerRadius = new CornerRadius(15),
-            BorderBrush = PetWindow.ColorBrush("#585474"), BorderThickness = new Thickness(1),
-            Background = PetWindow.ColorBrush("#23233C")
-        };
-        var notice = pet.CreateFloatingCard("巡巡 · " + title + "提醒", card);
-        popup = notice;
-        notice.Closed += (_, _) => { if (popup == notice) popup = null; };
-        popupOpenedAt = Stopwatch.GetTimestamp();
-        pet.PlaceFloatingCard(notice, card);
-        notice.Show();
+        go.Click += (_, _) => { popup?.Close(); open(); };
+        view.Actions.Children.Add(go);
+        popup = pet.TryShowReminder(title + "提醒", view);
+        if (popup is null) return false;
+        popups.Add(popup);
+        popup.Window.Closed += (_, _) => popups.Remove(popup);
         if (animation != Play.None) pet.PlayReminder(animation);
+        return true;
     }
 
     public void SuspendPopup()
     {
-        var window = popup;
-        popup = null;
-        window?.Close();
+        foreach (var popup in popups.ToArray()) popup.Close();
     }
 
     private void SaveState() => LocalState.Write(stateFile, state);

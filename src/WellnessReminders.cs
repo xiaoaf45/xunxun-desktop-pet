@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
@@ -79,6 +81,9 @@ sealed class WellnessSchedule
         return next;
     }
 
+    public bool IsDue(Habit habit, DateOnly today) =>
+        Plan(habit) is { Enabled: true } plan && plan.SkipDay != today && secondsLeft[(int)habit] == 0;
+
     public void Resolve(Habit habit, HabitAction action, DateOnly today)
     {
         int index = (int)habit;
@@ -95,17 +100,10 @@ sealed class WellnessReminders : IDisposable
     private readonly WellnessSchedule schedule;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private long lastTick = Stopwatch.GetTimestamp();
-    private long shownAt;
     private bool wasActive;
-    private bool settingsOpen;
+    private Window? settings;
     private double secondsSinceSave;
-    private Habit? shown;
-    private Window? popup;
-    private Border? card;
-    private TextBlock? caption;
-    private TextBlock? countdown;
-
-    public bool IsShowing => shown is not null || settingsOpen;
+    private readonly Dictionary<Habit, ReminderPopup> shown = [];
 
     public WellnessReminders(PetWindow owner, Func<bool> canShow)
     {
@@ -131,113 +129,89 @@ sealed class WellnessReminders : IDisposable
         if (gap >= TimeSpan.FromSeconds(3)) SuspendPopup();
         lastTick = now;
         wasActive = active;
-        var due = schedule.Advance(elapsed, Today);
+        var today = Today;
+        schedule.Advance(elapsed, today);
         secondsSinceSave += elapsed.TotalSeconds;
         if (secondsSinceSave >= 60) Save();
-        if (!active || !canShow() || settingsOpen || due is null)
+        if (!active || !canShow())
         {
             SuspendPopup();
             return;
         }
-        if (shown != due)
-        {
-            Show(due.Value, now);
-            return;
-        }
-        int left = PetWindow.NoticeDurationSeconds - (int)Stopwatch.GetElapsedTime(shownAt, now).TotalSeconds;
-        if (left <= 0) Resolve(HabitAction.Snooze);
-        else countdown!.Text = $"{left} 秒后收起";
+        if (schedule.IsDue(Habit.Water, today)) Show(Habit.Water);
+        if (schedule.IsDue(Habit.Move, today)) Show(Habit.Move);
     }
 
     public void SuspendPopup()
     {
-        if (shown is null) return;
-        shown = null;
-        popup?.Hide();
+        foreach (var popup in shown.Values.ToArray()) popup.Close();
     }
 
-    private void Show(Habit habit, long now)
+    private void Show(Habit habit)
     {
-        if (popup is null) CreatePopup();
-        shown = habit;
-        shownAt = now;
-        caption!.Text = habit == Habit.Water ? "喝口水吧" : "起来伸个懒腰";
-        countdown!.Text = $"{PetWindow.NoticeDurationSeconds} 秒后收起";
-        owner.PlaceFloatingCard(popup!, card!);
-        if (!popup!.IsVisible) popup.Show();
-        owner.PlayWellness(habit == Habit.Water ? Play.Drink : Play.Stretch);
-    }
-
-    private void CreatePopup()
-    {
-        var layout = new StackPanel();
-        var header = new DockPanel();
-        countdown = PetWindow.Label("", 11, "#BABAD3");
-        DockPanel.SetDock(countdown, Dock.Right);
-        header.Children.Add(countdown);
-        caption = PetWindow.Label("", 18, "#FFFAEE", true);
-        header.Children.Add(caption);
-        layout.Children.Add(header);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
+        if (shown.ContainsKey(habit) || !owner.HasReminderSpace) return;
+        bool water = habit == Habit.Water;
+        var view = new ReminderView(water ? "#92D4FF" : "#8FE5CD",
+            () => Resolve(habit, HabitAction.Snooze), hasDetail: false);
+        view.Category.Text = water ? "喝水提醒" : "活动提醒";
+        view.Heading.Text = water ? "喝口水吧" : "起来伸个懒腰";
         foreach (var (text, action) in new[] { ("完成", HabitAction.Complete),
             ("10 分钟后", HabitAction.Snooze), ("今天跳过", HabitAction.SkipToday) })
         {
             var button = PetWindow.Action(text, action == HabitAction.Complete);
             button.Margin = new Thickness(0, 0, 6, 0);
-            button.Click += (_, _) => Resolve(action);
-            buttons.Children.Add(button);
+            button.Click += (_, _) => Resolve(habit, action);
+            view.Actions.Children.Add(button);
         }
-        layout.Children.Add(buttons);
-        card = new Border
+        var popup = owner.TryShowReminder(view.Category.Text, view, () =>
         {
-            Width = 314, Child = layout, Background = PetWindow.ColorBrush("#23233C"),
-            BorderBrush = PetWindow.ColorBrush("#585474"), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(15), Padding = new Thickness(14)
-        };
-        popup = owner.CreateFloatingCard("巡巡 · 喝水和起身提醒", card);
+            if (Stopwatch.GetElapsedTime(lastTick) < TimeSpan.FromSeconds(3) && DesktopActivity.IsActive())
+                Resolve(habit, HabitAction.Snooze);
+        });
+        if (popup is null) return;
+        shown.Add(habit, popup);
+        popup.Window.Closed += (_, _) => shown.Remove(habit);
+        owner.PlayReminder(water ? Play.Drink : Play.Stretch);
     }
 
-    private void Resolve(HabitAction action)
+    private void Resolve(Habit habit, HabitAction action)
     {
-        if (shown is not { } habit) return;
         schedule.Resolve(habit, action, Today);
         Save();
-        SuspendPopup();
+        if (shown.TryGetValue(habit, out var popup)) popup.Close();
     }
 
     public void ShowSettings()
     {
-        if (settingsOpen) return;
-        settingsOpen = true;
-        SuspendPopup();
-        try
+        if (settings is { IsVisible: true }) { settings.Activate(); return; }
+        var body = new StackPanel();
+        var water = AddSetting(body, "喝水", schedule.Plan(Habit.Water));
+        var move = AddSetting(body, "起身活动", schedule.Plan(Habit.Move));
+        var error = PetWindow.Label("", 12, "#FFC395");
+        body.Children.Add(error);
+        var save = PetWindow.Action("保存", true);
+        save.IsDefault = true;
+        var cancel = PetWindow.Action("取消", false);
+        var dialog = PetTheme.CreateWindow(owner, "巡巡 · 喝水和起身提醒", "喝水和起身提醒",
+            "锁屏或连续 5 分钟无操作时暂停计时。", body, save, cancel, accent: "#92D4FF");
+        settings = dialog;
+        dialog.Closed += (_, _) => settings = null;
+        cancel.Click += (_, _) => dialog.Close();
+        save.Click += (_, _) =>
         {
-            var body = new StackPanel();
-            var water = AddSetting(body, "喝水", schedule.Plan(Habit.Water));
-            var move = AddSetting(body, "起身活动", schedule.Plan(Habit.Move));
-            var error = PetWindow.Label("", 12, "#FFC185");
-            body.Children.Add(error);
-            var save = PetWindow.Action("保存", true);
-            save.IsDefault = true;
-            var cancel = PetWindow.Action("取消", false);
-            cancel.IsCancel = true;
-            var dialog = HookSetupWindow.Create(owner, "巡巡 · 喝水和起身提醒", "喝水和起身提醒",
-                "锁屏或连续 5 分钟无操作时暂停计时。", body, save, cancel);
-            save.Click += (_, _) =>
+            if (!ValidMinutes(water.Minutes.Text, out int first) || !ValidMinutes(move.Minutes.Text, out int second))
             {
-                if (!ValidMinutes(water.Minutes.Text, out int first) || !ValidMinutes(move.Minutes.Text, out int second))
-                {
-                    error.Text = $"请输入 1 至 {WellnessSchedule.MaxMinutes} 分钟。";
-                    return;
-                }
-                schedule.Configure(Habit.Water, water.Enabled.IsChecked == true, first);
-                schedule.Configure(Habit.Move, move.Enabled.IsChecked == true, second);
-                Save();
-                dialog.DialogResult = true;
-            };
-            dialog.ShowDialog();
-        }
-        finally { settingsOpen = false; }
+                error.Text = $"请输入 1 至 {WellnessSchedule.MaxMinutes} 分钟。";
+                return;
+            }
+            schedule.Configure(Habit.Water, water.Enabled.IsChecked == true, first);
+            schedule.Configure(Habit.Move, move.Enabled.IsChecked == true, second);
+            foreach (var habit in shown.Keys.Where(habit => !schedule.IsDue(habit, Today)).ToArray())
+                shown[habit].Close();
+            Save();
+            dialog.Close();
+        };
+        dialog.Show();
     }
 
     private static (CheckBox Enabled, TextBox Minutes) AddSetting(StackPanel body, string title, HabitPlan plan)

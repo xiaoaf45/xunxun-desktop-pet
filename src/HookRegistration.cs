@@ -19,6 +19,7 @@ static class HookRegistration
     private static readonly (string Name, string? Matcher)[] ClaudeQuestions =
         [("PreToolUse", QuestionMatcher), ("Elicitation", null), ("ElicitationResult", null)];
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+    private static Window? setup;
     internal const string ClaudeCommand = "powershell.exe -NoProfile -NonInteractive -Command '"
         + "$relay = Join-Path $env:LOCALAPPDATA XunXun/HookRelay/XunXun.exe; "
         + "if ([IO.File]::Exists($relay)) { & $relay --hook claude | Out-Null }; exit 0'";
@@ -38,6 +39,7 @@ static class HookRegistration
 
     public static void Offer(Window owner, bool manual = false)
     {
+        if (setup is { IsVisible: true }) { setup.Activate(); return; }
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         string executable = Environment.ProcessPath is { } processPath
             && !string.Equals(Path.GetFileName(processPath), "dotnet.exe", StringComparison.OrdinalIgnoreCase)
@@ -74,7 +76,17 @@ static class HookRegistration
             return;
         }
 
-        var approved = HookSetupWindow.Ask(owner, missing, profile);
+        setup = HookSetupWindow.Ask(owner, missing, profile, approved =>
+        {
+            setup = null;
+            ApplySelection(owner, missing, approved, executable, relayExecutable);
+        });
+    }
+
+    private static void ApplySelection(Window owner, List<Target> missing, Target[] approved, string executable,
+        string relayExecutable)
+    {
+        var skipped = ReadSkipped();
         foreach (var target in missing)
         {
             if (approved.Contains(target)) skipped.Remove(target.Cli);

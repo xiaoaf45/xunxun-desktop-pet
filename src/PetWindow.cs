@@ -16,7 +16,16 @@ namespace XunXun;
 
 sealed class PetWindow : Window
 {
-    private readonly Dictionary<(string, string, bool), (Notice Item, DateTime Seen)> sessions = new();
+    private sealed record TaskCard(ReminderView View, Button Open);
+    private sealed class TaskAlert(Notice item)
+    {
+        public Notice Item { get; set; } = item;
+        public DateTime Seen { get; set; } = DateTime.UtcNow;
+        public TaskCard? Card { get; set; }
+        public ReminderPopup? Popup { get; set; }
+    }
+
+    private readonly Dictionary<(string, string, bool), TaskAlert> sessions = [];
     private readonly Dictionary<string, Window> demoWindows = new();
     private readonly PetArt pet = new();
     private readonly DesktopRoam roam = new();
@@ -25,18 +34,11 @@ sealed class PetWindow : Window
     private const double AnchorX = 288;
     private const double AnchorY = 219;
     internal const int NoticeDurationSeconds = 10;
-    private readonly Border card;
+    private readonly ReminderStack reminders;
+    private readonly TaskCard? previewCard;
     private readonly bool preview;
-    private Window? noticeWindow;
     private readonly Border playTray;
     private readonly Button napButton;
-    private readonly TextBlock category = Label("", 12, "#FFC185", true);
-    private readonly TextBlock source = Label("", 11, "#BABAD3");
-    private readonly TextBlock countdown = Label("", 11, "#BABAD3");
-    private readonly TextBlock headline = Label("", 18, "#FEF8EC", true);
-    private readonly TextBlock detail = Label("", 12, "#CECEE1");
-    private readonly Button open = Action("回到任务  ↗", true);
-    private readonly Button next = Action("", false);
     private readonly DispatcherTimer animation;
     private readonly DispatcherTimer firstDemo;
     private readonly Stopwatch clock = Stopwatch.StartNew();
@@ -46,12 +48,10 @@ sealed class PetWindow : Window
     private readonly WellnessReminders? wellness;
     private readonly DailyBriefing? briefing;
     private static readonly Uri IconResource = new("pack://application:,,,/Assets/xunxun.ico");
-    private Notice? current;
-    private double? noticeClosesAt;
-    private int countdownSeconds;
-    private int selection;
+    private TaskAlert? previewAlert;
     private bool quiet;
-    private bool launcherOpen;
+    private bool closed;
+    private Window? launcher;
     private double playingSince;
     private double offerPlayUntil = 4.2;
     private double lastFrame;
@@ -76,8 +76,8 @@ sealed class PetWindow : Window
     private DateTime cleanupAt;
 
     public FrameworkElement Surface { get; }
-    public Button OpenButton => open;
-    public Notice? Current => current;
+    public Button OpenButton => previewCard!.Open;
+    public Notice? Current => previewAlert?.Item;
     internal Play CurrentPlay => pet.Activity;
 
     public PetWindow(bool preview = false, BriefingClient? briefingClient = null)
@@ -100,46 +100,15 @@ sealed class PetWindow : Window
 
         var canvas = new Canvas { Width = Width, Height = Height, Background = Brushes.Transparent };
         Surface = canvas;
-        card = new Border
-        {
-            Width = 342, Padding = new Thickness(15, 12, 13, 13),
-            CornerRadius = new CornerRadius(17), BorderThickness = new Thickness(1),
-            BorderBrush = ColorBrush("#555473"), Background = ColorBrush("#23233C")
-        };
-        var content = new StackPanel();
-        var top = new DockPanel { LastChildFill = false };
-        var close = Action("×", false);
-        close.ToolTip = "收起这条提醒";
-        close.Click += (_, _) => Dismiss();
-        DockPanel.SetDock(close, Dock.Right);
-        top.Children.Add(close);
-        countdown.Margin = new Thickness(0, 0, 8, 0);
-        countdown.VerticalAlignment = VerticalAlignment.Center;
-        DockPanel.SetDock(countdown, Dock.Right);
-        top.Children.Add(countdown);
-        top.Children.Add(category);
-        source.Margin = new Thickness(10, 0, 0, 0);
-        source.VerticalAlignment = VerticalAlignment.Center;
-        category.VerticalAlignment = VerticalAlignment.Center;
-        top.Children.Add(source);
-        content.Children.Add(top);
-        headline.Margin = new Thickness(0, 5, 0, 3);
-        content.Children.Add(headline);
-        detail.TextTrimming = TextTrimming.CharacterEllipsis;
-        content.Children.Add(detail);
-        var controls = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 11, 0, 0) };
-        controls.Children.Add(open);
-        next.Margin = new Thickness(7, 0, 0, 0);
-        controls.Children.Add(next);
-        next.Click += (_, _) => { selection++; Refresh(); };
-        open.Click += (_, _) => Jump();
-        content.Children.Add(controls);
-        card.Child = content;
+        reminders = new ReminderStack(this);
+        reminders.SpaceAvailable += () => Dispatcher.InvokeAsync(RefreshTasks);
         if (preview)
         {
-            Canvas.SetLeft(card, 8);
-            Canvas.SetTop(card, 4);
-            canvas.Children.Add(card);
+            previewCard = CreateTaskCard(() => { if (previewAlert is { } alert) Dismiss(alert); },
+                () => { if (previewAlert is { } alert) Jump(alert, previewCard!); });
+            Canvas.SetLeft(previewCard.View.Frame, 8);
+            Canvas.SetTop(previewCard.View.Frame, 4);
+            canvas.Children.Add(previewCard.View.Frame);
         }
 
         Canvas.SetLeft(pet, 218);
@@ -279,26 +248,26 @@ sealed class PetWindow : Window
         firstDemo.Tick += (_, _) => { firstDemo.Stop(); DemoTo(1); };
         Closed += (_, _) =>
         {
+            closed = true;
             animation.Stop();
             firstDemo.Stop();
             if (tray is not null) { tray.Visible = false; tray.Dispose(); }
             trayImage?.Dispose();
             wellness?.Dispose();
             briefing?.Dispose();
+            reminders.Dispose();
         };
         if (!preview)
         {
             inbox = new TaskInbox();
-            wellness = new WellnessReminders(this, () => !quiet && card.Visibility != Visibility.Visible
-                && !launcherOpen && !inbox.IsOpen);
-            briefing = new DailyBriefing(this, inbox, () => !quiet && card.Visibility != Visibility.Visible
-                && !launcherOpen && !inbox.IsOpen && !wellness.IsShowing, OpenInbox, briefingClient);
+            wellness = new WellnessReminders(this, () => !quiet);
+            briefing = new DailyBriefing(this, inbox, () => !quiet, OpenInbox, briefingClient);
             using var stream = Application.GetResourceStream(IconResource).Stream;
             using var image = new System.Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize);
             trayImage = (System.Drawing.Icon)image.Clone();
             tray = TrayIcon(trayImage);
         }
-        Refresh();
+        RefreshTasks();
     }
 
     private Forms.NotifyIcon TrayIcon(System.Drawing.Icon image)
@@ -326,69 +295,88 @@ sealed class PetWindow : Window
 
     private void OpenLauncher()
     {
-        if (launcherOpen) return;
-        launcherOpen = true;
-        wellness?.SuspendPopup();
-        briefing?.SuspendPopup();
-        try { HookSetupWindow.Launch(this); }
-        finally { launcherOpen = false; }
+        if (launcher is { IsVisible: true }) launcher.Activate();
+        else launcher = HookSetupWindow.Launch(this);
     }
 
-    private void OpenInbox()
-    {
-        wellness?.SuspendPopup();
-        briefing?.SuspendPopup();
-        inbox?.Show(this);
-    }
+    private void OpenInbox() => inbox?.Show(this);
 
     public void Receive(Notice item)
     {
         inbox?.Observe(item, DateTimeOffset.UtcNow);
-        var key = (item.Provider, item.Session, item.Demo);
+        var key = NoticeKey(item);
         if (item.Mood is Mood.Approval or Mood.Question or Mood.Done)
-            sessions[key] = (item, DateTime.UtcNow);
+        {
+            if (!sessions.TryGetValue(key, out var alert)) sessions.Add(key, new(item));
+            else
+            {
+                if (alert.Item == item) return;
+                alert.Item = item;
+                alert.Seen = DateTime.UtcNow;
+                if (alert.Card is { } view) BindTask(view, item);
+                alert.Popup?.Restart();
+            }
+        }
         else if (sessions.TryGetValue(key, out var last)
             && (item.Mood == Mood.Interrupted
                 || item.Mood == Mood.Ended && last.Item.Mood != Mood.Done
                 || item.Mood == Mood.PromptResolved && last.Item.Mood != Mood.Done && last.Item.Tool == item.Tool))
-            sessions.Remove(key);
+            RemoveTask(last);
         else return;
-        selection = 0;
-        Refresh();
+        RefreshTasks();
     }
 
-    private void Refresh()
+    private void RefreshTasks()
     {
-        var pending = sessions.Values.OrderBy(pair => pair.Seen).Select(pair => pair.Item).ToArray();
-        var previous = current;
-        current = pending.Length == 0 ? null : pending[selection % pending.Length];
-        card.Visibility = quiet || current is null ? Visibility.Collapsed : Visibility.Visible;
-        if (card.Visibility != Visibility.Visible)
+        if (closed) return;
+        if (previewCard is { } snapshot)
         {
-            noticeClosesAt = null;
-            noticeWindow?.Hide();
+            previewAlert = sessions.Values.MinBy(alert => alert.Seen);
+            snapshot.View.Frame.Visibility = quiet || previewAlert is null ? Visibility.Collapsed : Visibility.Visible;
+            if (previewAlert is { } alert)
+            {
+                BindTask(snapshot, alert.Item);
+                snapshot.View.Countdown.Text = $"{NoticeDurationSeconds} 秒";
+            }
             return;
         }
-        wellness?.SuspendPopup();
-        briefing?.SuspendPopup();
-        bool newlyShown = noticeClosesAt is null || current != previous;
-        if (newlyShown)
+        if (quiet || !reminders.HasSpace) return;
+        foreach (var alert in sessions.Values.Where(alert => alert.Popup is null).OrderBy(alert => alert.Seen))
         {
-            noticeClosesAt = clock.Elapsed.TotalSeconds + NoticeDurationSeconds;
-            SetCountdown(NoticeDurationSeconds);
+            if (!reminders.HasSpace) break;
+            var view = alert.Card ??= CreateTaskCard(() => Dismiss(alert), () => Jump(alert, alert.Card!));
+            BindTask(view, alert.Item);
+            alert.Popup = TryShowReminder("任务提醒", view.View, () => Dismiss(alert));
+            if (alert.Popup is null) break;
+            alert.Popup.Window.Closed += (_, _) =>
+            {
+                if (!quiet && sessions.GetValueOrDefault(NoticeKey(alert.Item)) == alert)
+                    sessions.Remove(NoticeKey(alert.Item));
+            };
         }
-        if (current is not { } item) return;
+    }
+
+    private static TaskCard CreateTaskCard(System.Action dismiss, System.Action jump)
+    {
+        var view = new ReminderView("#FFC395", dismiss);
+        var open = Action("回到任务  ↗", true);
+        open.Click += (_, _) => jump();
+        view.Actions.Children.Add(open);
+        return new(view, open);
+    }
+
+    private static void BindTask(TaskCard card, Notice item)
+    {
         var (tag, title, accent) = item.Mood switch
         {
-            Mood.Approval => ("待审批", "有一步需要你确认", "#FFC185"),
-            Mood.Question => ("等回复", "有个问题等你回答", "#CFC0FF"),
-            _ => ("已结束", "这一轮工作结束了", "#8FF2D0")
+            Mood.Approval => ("待审批", "有一步需要你确认", "#FFC395"),
+            Mood.Question => ("待回答", "有个问题等你回答", "#C5B6FF"),
+            _ => ("已完成", "这一轮工作结束了", "#8FE5CD")
         };
-        category.Text = tag;
-        category.Foreground = ColorBrush(accent);
-        headline.Text = title;
-        source.Text = item.Demo ? item.Provider + "  ·  演示" : item.Provider;
-        detail.Text = item.Demo ? item.Mood switch
+        card.View.SetAccent(accent);
+        card.View.Category.Text = $"{tag}  ·  {item.Provider}" + (item.Demo ? "  ·  演示" : "");
+        card.View.Heading.Text = title;
+        card.View.Detail.Text = item.Demo ? item.Mood switch
         {
             Mood.Approval => "组件文档 · 等待确认是否运行检查",
             Mood.Question => "测试工作区 · 请选择要验证的范围",
@@ -396,35 +384,23 @@ sealed class PetWindow : Window
         } : string.IsNullOrEmpty(item.Project) ? "从已接入会话收到的提醒" : item.Project;
         bool t3 = item.Provider == T3Completion.Provider;
         bool linked = item.Demo || TaskTarget.Available(item);
-        open.IsEnabled = linked;
-        open.Content = item.Demo ? "回到任务  ↗"
+        card.Open.IsEnabled = linked;
+        card.Open.Background = ColorBrush(linked ? "#9AE9CE" : "#39304C");
+        card.Open.Foreground = ColorBrush(linked ? "#192C27" : "#E9E4F3");
+        card.Open.Content = item.Demo ? "回到任务  ↗"
             : t3 && linked ? "回到 T3 Code  ↗" : linked ? "切到任务窗口  ↗" : "未绑定窗口";
-        next.Content = $"下一条  {pending.Length - 1}";
-        next.Visibility = pending.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
-        if (!preview && newlyShown) ShowNoticeWindow();
     }
 
-    private void ShowNoticeWindow()
-    {
-        noticeWindow ??= CreateFloatingCard("巡巡 · 任务提醒", card);
-        PlaceFloatingCard(noticeWindow, card);
-        if (!noticeWindow.IsVisible) noticeWindow.Show();
-    }
+    internal bool HasReminderSpace => !quiet && reminders.HasSpace;
 
-    internal Window CreateFloatingCard(string title, FrameworkElement content) => new()
-        {
-            Owner = this, Title = title, WindowStyle = WindowStyle.None,
-            ResizeMode = ResizeMode.NoResize, AllowsTransparency = true, Background = Brushes.Transparent,
-            SizeToContent = SizeToContent.WidthAndHeight, ShowInTaskbar = false, ShowActivated = false,
-            Topmost = Topmost, FontFamily = FontFamily, UseLayoutRounding = true, Content = content
-        };
+    internal ReminderPopup? TryShowReminder(string title, ReminderView view, System.Action? expired = null) =>
+        quiet ? null : reminders.TryShow("巡巡 · " + title, view, expired);
 
-    internal void PlaceFloatingCard(Window window, FrameworkElement content)
+    internal Rect ReminderWorkArea()
     {
-        content.Measure(new Size(content.Width, double.PositiveInfinity));
-        window.Left = Math.Clamp(Left + 8, workArea.Left, Math.Max(workArea.Left, workArea.Right - content.Width));
-        double maxTop = Math.Max(workArea.Top, workArea.Bottom - content.DesiredSize.Height);
-        window.Top = Math.Clamp(Top + 4, workArea.Top, maxTop);
+        if (PresentationSource.FromVisual(this) is null) return SystemParameters.WorkArea;
+        var anchor = ScreenAnchor;
+        return DesktopRect(Forms.Screen.FromPoint(new System.Drawing.Point((int)anchor.X, (int)anchor.Y)).WorkingArea);
     }
 
     private void SetQuiet(bool value)
@@ -432,22 +408,23 @@ sealed class PetWindow : Window
         quiet = value;
         if (quiet)
         {
+            foreach (var alert in sessions.Values)
+            {
+                alert.Popup?.Close();
+                alert.Popup = null;
+                alert.Card = null;
+            }
             wellness?.SuspendPopup();
             briefing?.SuspendPopup();
         }
-        Refresh();
+        RefreshTasks();
         if (tray is not null) tray.Text = quiet ? "巡巡 · 免打扰" : "巡巡 · AI 桌宠";
     }
 
     private void Animate()
     {
         double elapsed = clock.Elapsed.TotalSeconds;
-        if (noticeClosesAt is { } deadline)
-        {
-            int remaining = (int)Math.Ceiling(deadline - elapsed);
-            if (remaining <= 0) Dismiss();
-            else SetCountdown(remaining);
-        }
+        reminders.Tick(Stopwatch.GetTimestamp());
         double frame = Math.Clamp(elapsed - lastFrame, 0, 0.075);
         lastFrame = elapsed;
         pet.Time = elapsed;
@@ -463,16 +440,9 @@ sealed class PetWindow : Window
         cleanupAt = DateTime.UtcNow.AddSeconds(30);
         var expired = sessions.Where(pair => !pair.Value.Item.Demo
             && DateTime.UtcNow - pair.Value.Seen > TimeSpan.FromHours(2))
-            .Select(pair => pair.Key).ToArray();
-        foreach (var key in expired) sessions.Remove(key);
-        if (expired.Length != 0) Refresh();
-    }
-
-    private void SetCountdown(int seconds)
-    {
-        if (countdownSeconds == seconds) return;
-        countdownSeconds = seconds;
-        countdown.Text = $"{seconds} 秒后关闭";
+            .Select(pair => pair.Value).ToArray();
+        foreach (var alert in expired) RemoveTask(alert);
+        if (expired.Length != 0) RefreshTasks();
     }
 
     internal Point ScreenAnchor => PointToScreen(new Point(AnchorX, AnchorY));
@@ -647,12 +617,6 @@ sealed class PetWindow : Window
         pet.InvalidateVisual();
     }
 
-    internal void PlayWellness(Play activity)
-    {
-        briefing?.SuspendPopup();
-        PlayReminder(activity);
-    }
-
     internal void PlayReminder(Play activity)
     {
         if (!dragging) StartPlay(activity);
@@ -660,7 +624,7 @@ sealed class PetWindow : Window
 
     public void StartDemo()
     {
-        foreach (var key in sessions.Keys.Where(key => key.Item3).ToArray()) sessions.Remove(key);
+        ClearDemoAlerts();
         foreach (var window in demoWindows.Values.ToArray()) window.Close();
         SetQuiet(false);
         demoStage = 0;
@@ -671,35 +635,47 @@ sealed class PetWindow : Window
         firstDemo.Start();
     }
 
-    private void Dismiss(bool advanceDemo = true)
+    private static (string, string, bool) NoticeKey(Notice item) => (item.Provider, item.Session, item.Demo);
+
+    private void RemoveTask(TaskAlert alert)
     {
-        if (current is not { } item) return;
-        sessions.Remove((item.Provider, item.Session, item.Demo));
-        selection = 0;
-        if (item.Demo && advanceDemo) DemoTo(demoStage + 1);
-        else Refresh();
+        sessions.Remove(NoticeKey(alert.Item));
+        alert.Popup?.Close();
+    }
+
+    private void Dismiss(TaskAlert alert, bool advanceDemo = true)
+    {
+        if (sessions.GetValueOrDefault(NoticeKey(alert.Item)) != alert) return;
+        RemoveTask(alert);
+        if (alert.Item.Demo && advanceDemo) DemoTo(demoStage + 1);
+        else RefreshTasks();
+    }
+
+    private void ClearDemoAlerts()
+    {
+        foreach (var alert in sessions.Values.Where(alert => alert.Item.Demo).ToArray()) RemoveTask(alert);
     }
 
     private void DemoTo(int stage)
     {
         demoStage = stage;
-        foreach (var key in sessions.Keys.Where(key => key.Item3).ToArray()) sessions.Remove(key);
+        ClearDemoAlerts();
         switch (stage)
         {
             case 1: Receive(Notice.Sample("Claude Code", Mood.Approval)); break;
             case 2: Receive(Notice.Sample("Codex CLI", Mood.Question)); break;
             case 3: Receive(Notice.Sample("Codex CLI", Mood.Done)); break;
-            default: Refresh(); break;
+            default: RefreshTasks(); break;
         }
     }
 
-    private void Jump()
+    private void Jump(TaskAlert alert, TaskCard card)
     {
-        if (current is not { } item) return;
+        var item = alert.Item;
         if (!item.Demo)
         {
-            if (TaskTarget.TryOpen(item, out var reason)) Dismiss();
-            else detail.Text = reason;
+            if (TaskTarget.TryOpen(item, out var reason)) Dismiss(alert);
+            else card.View.Detail.Text = reason;
             return;
         }
 
@@ -712,10 +688,10 @@ sealed class PetWindow : Window
         };
         var layout = new StackPanel { Margin = new Thickness(28, 24, 28, 16) };
         layout.Children.Add(Label(item.Provider + "  ·  模拟任务窗口", 13, "#8FF2D0", true));
-        var title = Label(headline.Text, 26, "#FEF8EC", true);
+        var title = Label(card.View.Heading.Text, 26, "#FEF8EC", true);
         title.Margin = new Thickness(0, 14, 0, 6);
         layout.Children.Add(title);
-        layout.Children.Add(Label(detail.Text, 14, "#CECEE1"));
+        layout.Children.Add(Label(card.View.Detail.Text, 14, "#CECEE1"));
         var explain = Label("你已从巡巡的提醒切换到这个演示窗口。", 13, "#CECEE1");
         explain.Margin = new Thickness(0, 14, 0, 17);
         layout.Children.Add(explain);
@@ -733,7 +709,7 @@ sealed class PetWindow : Window
         target.Closed += (_, _) => demoWindows.Remove(item.Provider);
         target.Show();
         target.Activate();
-        Dismiss(advanceDemo: false);
+        Dismiss(alert, advanceDemo: false);
     }
 
     public IntPtr DemoHandle(string provider) => demoWindows.TryGetValue(provider, out var window)
@@ -766,18 +742,29 @@ sealed class PetWindow : Window
 
     internal static Button Action(string title, bool primary)
     {
-        var button = new Button
+        return new Button
         {
-            Content = title, Foreground = ColorBrush(primary ? "#1C302F" : "#DEDCF4"),
-            Background = ColorBrush(primary ? "#8FF2D0" : "#373750"),
+            Content = title, Foreground = ColorBrush(primary ? "#192C27" : "#E9E4F3"),
+            Background = ColorBrush(primary ? "#9AE9CE" : "#39304C"),
             Padding = primary ? new Thickness(12, 6, 12, 6) : new Thickness(8, 4, 8, 4),
-            FontSize = 12, FontWeight = FontWeights.SemiBold, Cursor = Cursors.Hand
+            BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent,
+            FontSize = 12, FontWeight = FontWeights.SemiBold, Cursor = Cursors.Hand, Template = ButtonTemplate
         };
-        var frame = new FrameworkElementFactory(typeof(Border));
+    }
+
+    private static ControlTemplate ButtonTemplate { get; } = CreateButtonTemplate();
+
+    private static ControlTemplate CreateButtonTemplate()
+    {
+        var frame = new FrameworkElementFactory(typeof(Border), "Frame");
         frame.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
         frame.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background")
             { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
         frame.SetBinding(Border.PaddingProperty, new System.Windows.Data.Binding("Padding")
+            { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        frame.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding("BorderBrush")
+            { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        frame.SetBinding(Border.BorderThicknessProperty, new System.Windows.Data.Binding("BorderThickness")
             { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
         var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
         presenter.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
@@ -793,7 +780,9 @@ sealed class PetWindow : Window
         var disabled = new Trigger { Property = IsEnabledProperty, Value = false };
         disabled.Setters.Add(new Setter(OpacityProperty, 0.5));
         template.Triggers.Add(disabled);
-        button.Template = template;
-        return button;
+        var focus = new Trigger { Property = IsKeyboardFocusedProperty, Value = true };
+        focus.Setters.Add(new Setter(Border.BorderBrushProperty, ColorBrush("#E4D4FF"), "Frame"));
+        template.Triggers.Add(focus);
+        return template;
     }
 }

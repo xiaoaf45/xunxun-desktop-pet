@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 
 namespace XunXun;
 
@@ -32,8 +31,6 @@ sealed class TaskInbox
 
     public Entry[] Entries => entries.Values.OrderBy(entry => entry.Item.Mood)
         .ThenByDescending(entry => entry.ReceivedAt).ToArray();
-
-    public bool IsOpen => window is { IsVisible: true };
 
     public void Observe(Notice item, DateTimeOffset receivedAt)
     {
@@ -84,8 +81,8 @@ sealed class TaskInbox
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         });
         var close = PetWindow.Action("关闭", true);
-        var dialog = HookSetupWindow.Create(owner, "巡巡 · 任务收件箱", "任务收件箱",
-            null, body, close, width: 500);
+        var dialog = PetTheme.CreateWindow(owner, "巡巡 · 任务收件箱", "任务收件箱",
+            null, body, close, width: 514, accent: "#8FE5CD");
         window = dialog;
         close.Click += (_, _) => dialog.Close();
         dialog.Closed += (_, _) => { window = null; rows = null; };
@@ -99,7 +96,7 @@ sealed class TaskInbox
         rows.Children.Clear();
         if (entries.Count == 0)
         {
-            rows.Children.Add(PetWindow.Label("暂无任务提醒", 13, "#D1D0E3"));
+            rows.Children.Add(PetTheme.Tile(PetWindow.Label("暂无任务提醒", 13, "#D1D0E3")));
             return;
         }
 
@@ -108,12 +105,12 @@ sealed class TaskInbox
             var item = entry.Item;
             var (title, color) = item.Mood switch
             {
-                Mood.Approval => ("待审批", "#FFC185"),
-                Mood.Question => ("待回答", "#CFC0FF"),
-                _ => ("已完成", "#8FF2D0")
+                Mood.Approval => ("待审批", "#FFC395"),
+                Mood.Question => ("待回答", "#C5B6FF"),
+                _ => ("已完成", "#8FE5CD")
             };
             var layout = new DockPanel();
-            var open = PetWindow.Action("回到工作区 ↗", true);
+            var open = PetWindow.Action("回到工作区 ↗", false);
             open.IsEnabled = TaskTarget.Available(item);
             open.Margin = new Thickness(12, 0, 0, 0);
             open.VerticalAlignment = VerticalAlignment.Center;
@@ -144,11 +141,7 @@ sealed class TaskInbox
                 else { error.Text = reason; error.Visibility = Visibility.Visible; }
             };
             layout.Children.Add(labels);
-            rows.Children.Add(new Border
-            {
-                Child = layout, Background = PetWindow.ColorBrush("#302E49"), CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(11, 8, 11, 8), Margin = new Thickness(0, 0, 0, 7)
-            });
+            rows.Children.Add(PetTheme.Tile(layout));
         }
     }
 
