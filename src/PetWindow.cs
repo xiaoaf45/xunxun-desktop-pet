@@ -502,7 +502,9 @@ sealed class PetWindow : Window
         var point = ScreenAnchor;
         var screen = Forms.Screen.FromPoint(new System.Drawing.Point((int)point.X, (int)point.Y));
         UpdateDesktop(elapsed, screen);
+        var before = new Point(Left, Top);
         UpdatePointerAndWalk(cursor, elapsed, frame, screen);
+        pet.AdvanceWalk((new Point(Left, Top) - before).Length / petScale.ScaleX, frame);
     }
 
     private void MoveHighFivePointer()

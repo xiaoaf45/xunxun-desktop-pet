@@ -69,6 +69,7 @@ static class Program
                 CheckWindowLayouts();
                 await BriefingSelfTest.Check(directory);
                 CheckHighFivePointer();
+                CheckCatGait();
                 var iconBounds = await Task.Run(DesktopIcons.Read).WaitAsync(TimeSpan.FromSeconds(6));
                 Require(!ReferenceEquals(PetCursors.Open, System.Windows.Input.Cursors.Hand)
                     && !ReferenceEquals(PetCursors.Pressed, System.Windows.Input.Cursors.Hand)
@@ -118,7 +119,7 @@ static class Program
                 window.OpenButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Require(window.Current == stale, "A failed jump discarded the reminder");
                 File.WriteAllText(Path.Combine(directory, "self-test.txt"),
-                    "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, five-reminder layout and panel placement, briefing sources and scheduling B01–B10, noon weather notices B16, both pet appearances, appearance switching and settings, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
+                    "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, five-reminder layout and panel placement, briefing sources and scheduling B01–B10, noon weather notices B16, both pet appearances, cat footfall sequence and planted paws, appearance switching and settings, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
                     + (nativeCrossing ? "PASS: two physical displays crossed using replayed pointer positions. " : "")
                     + $"Desktop icon bounds read: {iconBounds.Length}. "
                     + (activated ? "PASS: native foreground." : "UNVERIFIED: Windows did not grant foreground to automated run."));
@@ -241,6 +242,31 @@ static class Program
                 && !gesture.TryFollow(moved, rest, Play.HighFive.Duration(), out _),
                 "The animation kept moving the pointer after release");
         }
+    }
+
+    private static void CheckCatGait()
+    {
+        var order = new[] { CatLeg.NearHind, CatLeg.NearFore, CatLeg.FarHind, CatLeg.FarFore };
+        for (int i = 0; i < order.Length; i++)
+        {
+            double contact = i * CatGait.CycleDistance / 4;
+            var justBefore = CatGait.Step(contact - 0.1, order[i]);
+            var first = CatGait.Step(contact + 0.1, order[i]);
+            var later = CatGait.Step(contact + 6.1, order[i]);
+            Require(justBefore.Lift > 0 && first.Lift == 0 && later.Lift == 0
+                && Math.Abs(first.Offset - later.Offset - 6) < 0.001,
+                "Cat paw did not lift, land in sequence, or stay planted as the body moved");
+        }
+        for (int sample = 0; sample < 128; sample++)
+        {
+            double distance = sample * CatGait.CycleDistance / 128;
+            Require(order.Count(leg => CatGait.Step(distance, leg).Lift == 0) >= 2,
+                "The cat walk did not retain support");
+        }
+        var pet = new PetArt();
+        pet.AdvanceWalk(5, 0.08);
+        pet.AdvanceWalk(0, 0.1);
+        Require(pet.WalkDistance == 5, "Idle time advanced the cat gait");
     }
 
     private static void CheckPetAppearance(PetWindow window, string directory)

@@ -6,20 +6,26 @@ namespace XunXun;
 
 sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫")
 {
-    private const string Ink = "#492236";
-    private const string Fur = "#FFA554";
-    private const string Shade = "#E7844A";
-    private const string Stripe = "#C85C2B";
-    private const string Cream = "#FFDFB4";
-    private const string Pink = "#FFA07D";
-    private const string Nose = "#D24B6A";
-    private const string EyeColor = "#472326";
+    private const string Ink = "#563535";
+    private const string Fur = "#FFB26F";
+    private const string Shade = "#EA8E57";
+    private const string Stripe = "#D47743";
+    private const string Cream = "#FFEAD1";
+    private const string Pink = "#F6A18B";
+    private const string Nose = "#B56A70";
+    private const string EyeColor = "#513335";
 
     public override Point RaisedPawOrigin => new(108, 82);
     public override Vector PawPad => new(1, 4);
+    public override bool HasGroundedWalk => true;
 
     public override void DrawBody(DrawingContext dc, PetDrawing draw, PetPose pose)
     {
+        if (pose.Walk is { } walk)
+        {
+            DrawOnAllFours(dc, draw, pose, walk);
+            return;
+        }
         double curl = pose.SleepCurl * pose.SleepCurl * (3 - 2 * pose.SleepCurl);
         if (curl < 1)
         {
@@ -33,6 +39,78 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫")
             DrawCurled(dc, draw, pose);
             dc.Pop();
         }
+    }
+
+    private static void DrawOnAllFours(DrawingContext dc, PetDrawing draw, PetPose pose, PetWalk walk)
+    {
+        double bodyBob = Math.Cos(walk.Distance / CatGait.CycleDistance * Math.Tau * 2) * 1.15 * walk.Blend;
+        dc.PushTransform(new TranslateTransform(0, bodyBob));
+        dc.PushTransform(new RotateTransform(pose.TailAngle * 0.7, 38, 65));
+        draw.Shape(dc, "M40,60 C30,65 21,58 22,52 C23,44 29,42 26,35 C23,29 15,30 12,35 C4,47 8,62 20,69 C26,73 34,74 41,69 Z",
+            Fur, Ink, 2.6);
+        draw.Shape(dc, "M10,40 Q17,37 25,40 L23,45 Q16,43 10,46 Z M13,58 Q19,54 22,56 Q24,59 26,60 Q18,60 17,63 Z",
+            Stripe);
+        dc.Pop();
+        dc.Pop();
+
+        DrawLeg(dc, draw, walk, CatLeg.FarHind, new Point(42, 73 + bodyBob), new Point(35, 100), pose);
+        DrawLeg(dc, draw, walk, CatLeg.FarFore, new Point(93, 70 + bodyBob), new Point(97, 100), pose);
+        DrawLeg(dc, draw, walk, CatLeg.NearHind, new Point(47, 76 + bodyBob), new Point(44, 106), pose);
+        DrawLeg(dc, draw, walk, CatLeg.NearFore, new Point(92, 73 + bodyBob), new Point(88, 106), pose);
+
+        dc.PushTransform(new TranslateTransform(0, bodyBob));
+        draw.Shape(dc, "M34,68 C32,54 41,48 55,50 C67,52 77,53 87,49 C95,46 103,53 103,66 C103,80 91,86 78,86 "
+            + "C66,85 57,83 48,86 C41,88 35,81 34,68 Z", Fur, Ink, 2.7);
+        draw.Shape(dc, "M47,81 C50,72 58,70 67,72 Q82,76 96,75 C91,83 82,84 77,84 C65,83 58,81 51,84 Q48,85 47,81 Z", Cream);
+        draw.Shape(dc, "M38,57 Q44,53 49,53 Q55,58 56,62 Q55,66 51,63 Q44,58 38,57 Z "
+            + "M52,51 Q57,51 62,53 Q66,57 67,61 Q66,65 62,62 Q58,55 52,51 Z", Stripe);
+        DrawProfileHead(dc, draw, pose);
+        dc.Pop();
+    }
+
+    private static void DrawLeg(DrawingContext dc, PetDrawing draw, PetWalk walk, CatLeg leg, Point root, Point rest, PetPose pose)
+    {
+        var step = CatGait.Step(walk.Distance, leg);
+        bool hind = leg is CatLeg.NearHind or CatLeg.FarHind;
+        bool far = leg is CatLeg.FarHind or CatLeg.FarFore;
+        double kick = leg == CatLeg.NearFore ? pose.Kick : 0;
+        double shake = far ? -pose.Wiggle : pose.Wiggle;
+        double x = rest.X + step.Offset * walk.Blend + kick * 14 + shake * 3;
+        double y = rest.Y - step.Lift * walk.Blend - kick * 10 - Math.Max(0, shake) * 6;
+        var joint = new Point((root.X + x) / 2 + (hind ? 5 : -3), (root.Y + y) / 2);
+        var ankle = new Point(x, y - 4);
+        string legColor = far ? Shade : Fur;
+        string padColor = far ? "#EAB88D" : Cream;
+        draw.Line(dc, root, joint, Ink, hind ? 12 : 10.5);
+        draw.Line(dc, joint, ankle, Ink, 8.8);
+        draw.Line(dc, root, joint, legColor, hind ? 8.9 : 7.4);
+        draw.Line(dc, joint, ankle, legColor, 5.7);
+        draw.Oval(dc, x + 1.5, y - 3, 5.7, 3.25, padColor, Ink, 1.6);
+    }
+
+    private static void DrawProfileHead(DrawingContext dc, PetDrawing draw, PetPose pose)
+    {
+        draw.Shape(dc, "M99,37 C99,32 103,22 107,22 C112,23 116,32 115,42 Z", Shade, Ink, 2.5);
+        draw.Shape(dc, "M78,47 C74,40 71,27 76,25 C81,22 92,30 95,35 Z", Fur, Ink, 2.5);
+        draw.Shape(dc, "M78,37 Q76,27 80,29 Q88,31 90,36 L83,41 Z", Pink);
+        draw.Shape(dc, "M73,54 C73,42 82,34 94,33 C108,32 118,40 121,48 C122,53 127,54 131,57 "
+            + "Q135,61 130,65 C131,70 125,73 120,73 C115,79 104,81 93,78 C81,75 73,66 73,54 Z",
+            Fur, Ink, 2.6);
+        draw.Shape(dc, "M81,45 C77,48 77,52 80,51 Q84,48 89,46 Q87,41 81,45 Z "
+            + "M91,34 Q96,34 100,35 Q104,40 101,42 Q97,38 91,34 Z", Stripe);
+        draw.Shape(dc, "M83,63 C93,58 103,62 113,56 Q121,53 130,58 Q133,60 129,65 "
+            + "Q130,70 119,72 C114,78 104,80 94,77 Q85,74 83,63 Z", Cream);
+
+        if (pose.Blink)
+            draw.Shape(dc, "M99,53 Q106,59 112,52", null, EyeColor, 2.6);
+        else
+            Eye(dc, draw, 106 + pose.Gaze.X * 0.4, 51 + pose.Gaze.Y * 0.55, 6.9, 8.3);
+        draw.Oval(dc, 98, 63, 4.8, 2.6, Pink);
+        draw.Shape(dc, "M125,56 Q128,55 131,58 Q132,60 128,61 Q125,61 125,56 Z", Nose);
+        if (pose.Expression is PetExpression.Sniffing or PetExpression.Startled)
+            draw.Oval(dc, 125, 66, 1.9, 1.2 + Math.Abs(pose.MouthMotion) * 0.95, EyeColor);
+        else
+            draw.Shape(dc, "M119,66 Q124,69 128,63", null, EyeColor, 1.8);
     }
 
     private static void DrawSeated(DrawingContext dc, PetDrawing draw, PetPose pose)
@@ -87,41 +165,39 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫")
         draw.Shape(dc, "M90,24 Q97,12 101,15 Q107,19 106,31 Z", Pink);
         dc.Pop();
 
-        draw.Shape(dc, "M32,51 C30,36 43,25 61,20 C77,14 96,17 107,29 C113,35 116,41 117,49 "
-            + "C125,51 126,58 120,63 C125,68 119,74 112,74 C106,83 93,87 76,87 "
-            + "C63,88 53,85 47,81 C40,84 33,80 34,75 C27,74 26,66 31,61 Q32,60 34,59 Z",
-            Fur, Ink, 2.8);
-        draw.Shape(dc, "M45,28 Q50,25 56,23 Q63,28 67,36 C68,40 66,42 63,40 Q54,32 45,28 Z "
-            + "M62,21 Q68,20 72,19 Q78,24 81,33 C82,37 78,39 76,36 Q70,27 62,21 Z "
-            + "M78,19 Q83,18 88,19 Q94,24 95,30 C96,34 91,35 90,32 Q85,24 78,19 Z", Stripe);
-        draw.Shape(dc, "M35,60 C41,53 53,51 64,57 C72,49 87,45 97,49 C104,45 112,45 117,50 "
-            + "C123,53 123,58 118,62 C122,67 118,72 111,73 C105,81 93,85 76,86 "
-            + "C62,87 53,83 47,80 C39,82 34,79 36,74 C29,73 29,65 35,60 Z", Cream);
+        draw.Shape(dc, "M31,53 C29,37 41,25 59,20 C78,14 99,18 110,31 C117,39 120,47 120,57 "
+            + "C123,68 113,79 102,83 C92,88 77,90 63,86 C50,85 37,79 31,69 C28,64 28,58 31,53 Z",
+            Fur, Ink, 2.6);
+        draw.Shape(dc, "M46,28 Q51,25 56,23 Q62,28 64,33 Q66,37 63,37 Q54,31 46,28 Z "
+            + "M63,21 L71,19 Q76,23 79,29 C81,34 77,36 75,33 Q70,25 63,21 Z "
+            + "M79,19 Q84,18 88,19 Q94,23 94,28 Q93,32 90,30 Q85,22 79,19 Z", Stripe);
+        draw.Shape(dc, "M34,60 C41,54 53,55 64,61 C73,52 86,50 96,55 C104,50 113,50 118,55 "
+            + "C122,65 113,76 101,81 C90,86 77,88 63,85 C49,82 38,76 33,68 Q30,63 34,60 Z", Cream);
         DrawFace(dc, draw, pose);
     }
 
     private static void DrawFace(DrawingContext dc, PetDrawing draw, PetPose pose)
     {
         if (pose.Blink || pose.Expression == PetExpression.Asleep)
-            draw.Shape(dc, "M52,57 Q61,64 69,54 M86,49 Q94,55 100,46", null, EyeColor, 3.2);
+            draw.Shape(dc, "M49,55 Q58,64 67,55 M85,49 Q94,57 101,49", null, EyeColor, 2.9);
         else if (pose.Expression is PetExpression.Happy or PetExpression.Chewing)
-            draw.Shape(dc, "M52,56 Q59,45 69,54 M85,49 Q91,38 100,47", null, EyeColor, 3.3);
+            draw.Shape(dc, "M49,56 Q57,45 67,56 M84,51 Q92,40 101,50", null, EyeColor, 3);
         else
         {
             double height = pose.Expression == PetExpression.Startled ? 2 : 0;
-            Eye(dc, draw, 61 + pose.Gaze.X * 0.60, 53 + pose.Gaze.Y, 8.6, 9.1 + height);
-            Eye(dc, draw, 93 + pose.Gaze.X * 0.66, 46 + pose.Gaze.Y, 7.1, 8.6 + height);
+            Eye(dc, draw, 58 + pose.Gaze.X * 0.60, 53 + pose.Gaze.Y, 8.7, 9.5 + height);
+            Eye(dc, draw, 93 + pose.Gaze.X * 0.66, 48 + pose.Gaze.Y, 7.3, 8.8 + height);
         }
 
-        draw.Oval(dc, 48, 68, pose.Blush ? 7.6 : 6, 4.1, Pink);
-        draw.Oval(dc, 107, 59, pose.Blush ? 6.8 : 5.5, 3.7, Pink);
-        draw.Shape(dc, "M79,58 C79,55 86,53 89,55 Q91,57 87,62 Q85,64 81,61 Z", Nose);
+        draw.Oval(dc, 46, 69, pose.Blush ? 6.7 : 5, 3.4, Pink);
+        draw.Oval(dc, 107, 63, pose.Blush ? 6.2 : 4.5, 3.2, Pink);
+        draw.Shape(dc, "M77,61 Q82,56 86,59 Q89,61 84,65 Q82,67 78,64 Z", Nose);
         if (pose.Expression is PetExpression.Chewing or PetExpression.Startled)
             draw.Oval(dc, 85, 68, 3.9, 2.3 + pose.MouthMotion * 2.4, EyeColor);
         else if (pose.Expression == PetExpression.Sniffing)
             draw.Oval(dc, 84 + pose.Gaze.X * 0.5, 67 + pose.MouthMotion, 2.2, 1.8, EyeColor);
         else
-            draw.Shape(dc, "M75,66 Q80,72 85,62 Q92,67 95,61", null, EyeColor, 2.4);
+            draw.Shape(dc, "M74,68 Q79,73 83,65 Q88,70 92,65", null, EyeColor, 2.1);
     }
 
     private static void Eye(DrawingContext dc, PetDrawing draw, double x, double y, double width, double height)

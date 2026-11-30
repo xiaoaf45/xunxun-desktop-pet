@@ -84,6 +84,8 @@ sealed class PetArt : FrameworkElement
     public double PlayTime { get; set; }
     public bool FacingLeft { get; set; }
     public bool Walking { get; set; }
+    internal double WalkDistance { get; private set; }
+    private double walkBlend;
     public Vector LookAt { get; set; }
     public PointerPose PointerPose { get; set; }
 
@@ -92,6 +94,12 @@ sealed class PetArt : FrameworkElement
         Width = CanvasWidth;
         Height = 122;
         Cursor = PetCursors.Open;
+    }
+
+    internal void AdvanceWalk(double distance, double frame)
+    {
+        WalkDistance += distance;
+        walkBlend = Math.Clamp(walkBlend + (distance > 0 ? 1 : -1) * frame * 8, 0, 1);
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -107,6 +115,16 @@ sealed class PetArt : FrameworkElement
         double wiggle = IsBeingDragged ? Math.Sin(Time * 23) : 0;
         double stride = IsBeingDragged ? 7 * wiggle : walking ? Math.Sin(Time * 10) * 4 : 0;
         double bounce = walking ? -Math.Abs(stride) : Math.Sin(Time * 3) * 1.5;
+        PetWalk? walk = Appearance.HasGroundedWalk
+            ? Activity switch
+            {
+                Play.Fetch => new PetWalk(PlayTime * 65, 1),
+                Play.None when PointerPose != PointerPose.Paw => new PetWalk(WalkDistance, walkBlend),
+                _ => null
+            }
+            : null;
+        bool feetOnGround = walk is not null && !IsBeingDragged;
+        if (feetOnGround) bounce = 0;
         var roam = Activity == Play.None && !IsBeingDragged ? RoamPose : default;
         double jump = roam.Trick == RoamTrick.Hop ? Math.Abs(Math.Sin(roam.Progress * Math.PI * 3)) : 0;
         double kick = roam.Trick == RoamTrick.Kick
@@ -127,7 +145,7 @@ sealed class PetArt : FrameworkElement
             Play.Stretch => (0.0, -reach * 9, -reach * 5, 1 + reach * 0.17),
             Play.Newspaper => (0.0, -reach * 4, reach * 5, 1),
             Play.Umbrella => (0.0, -reach * 2, 0.0, 1),
-            Play.None when PointerPose == PointerPose.Sniff =>
+            Play.None when PointerPose == PointerPose.Sniff && !feetOnGround =>
                 (eyeX * 0.6, Math.Sin(Time * 12) * 1.6, eyeX * 1.9, 1.0),
             _ => (0.0, 0.0, 0.0, 1.0)
         };
@@ -170,7 +188,7 @@ sealed class PetArt : FrameworkElement
             _ => 0
         };
         Appearance.DrawBody(dc, draw, new PetPose(stride, kick, wiggle, resting ? 1 : wag, expression,
-            gaze, mouthMotion, Activity == Play.Pat, blink, sleepCurl));
+            gaze, mouthMotion, Activity == Play.Pat, blink, sleepCurl, walk));
         dc.Pop();
         dc.Pop();
         dc.Pop();
