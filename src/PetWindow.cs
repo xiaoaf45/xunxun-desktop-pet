@@ -80,9 +80,9 @@ sealed class PetWindow : Window
     private bool dragging;
     private double pressedSince;
     private readonly CatAttention attention = new();
-    private Point? boundGoal;
-    private double boundTravel;
-    private const double BoundStride = 136 / 5.65 * .828 * 2.35;
+    private bool chasingFast;
+    private double runTravel;
+    private const double RunStride = 136 / 5.65 * .828 * 2.85;
     private int demoStage;
     private DateTime cleanupAt;
 
@@ -348,8 +348,8 @@ sealed class PetWindow : Window
     {
         bool cat = pet.Appearance is CatAppearance;
         feedButton.ToolTip = cat ? "给橘猫一颗零食" : "丢一根胡萝卜";
-        danceButton.Content = cat ? "蹦跑" : "跳舞";
-        danceButton.ToolTip = cat ? "让橘猫向前蹦跑几步" : "让巡巡跳支舞";
+        danceButton.Content = cat ? "伸展" : "跳舞";
+        danceButton.ToolTip = cat ? "让橘猫原地伸个懒腰" : "让巡巡跳支舞";
     }
 
     private void OpenLauncher()
@@ -632,8 +632,8 @@ sealed class PetWindow : Window
 
         bool canRoam = pet.Activity == Play.None
             && !pet.IsMouseCaptured && !dragging && !pet.IsMouseOver && !playTray.IsMouseOver;
-        pet.RoamPose = roamTricks.Update(elapsed, canRoam && !following);
         bool cat = pet.Appearance is ISpritePetAppearance;
+        pet.RoamPose = roamTricks.Update(elapsed, canRoam && !following, allowHop: !cat);
         if (cat)
         {
             // The eyes sit above and slightly ahead of the window anchor.
@@ -641,16 +641,10 @@ sealed class PetWindow : Window
             pet.CatLook = attention.Step((towardsPointer - eye) / petScale.ScaleX,
                 near || following, elapsed, frame);
         }
-        if (cat && !dragging && !pet.IsMouseCaptured
-            && (pet.Activity == Play.Dance || pet.RoamPose.Trick == RoamTrick.Hop))
-        {
-            bool dance = pet.Activity == Play.Dance;
-            double progress = dance ? pet.PlayTime / Play.Dance.Duration() : pet.RoamPose.Progress;
-            AdvanceBound(position, bounds, progress, dance ? 5 : 3, frame);
-            return pointerDistance;
-        }
-        boundGoal = null;
-        pet.BoundPhase = -1;
+        pet.RunPhase = -1;
+        chasingFast = cat && canRoam && following && pointerDistance >
+            (chasingFast ? 96 * 96 : 148 * 148);
+        if (!chasingFast) runTravel = 0;
         bool inPlace = cat && (pet.Activity != Play.None || pet.RoamPose.Trick != RoamTrick.None);
         if (!canRoam || inPlace)
         {
@@ -662,7 +656,7 @@ sealed class PetWindow : Window
         }
 
         var target = roam.Step(position, bounds, elapsed, frame, following ? pointer : null, icons,
-            crossing, activeDisplay, displays, cat ? CatPace.Route : null);
+            crossing, activeDisplay, displays, chasingFast ? CatPace.Chase : cat ? CatPace.Route : null);
         Vector movement = target - position;
         if (cat)
         {
@@ -674,38 +668,16 @@ sealed class PetWindow : Window
         if (!cat || moving)
             ResizePet(DesktopRoam.ScaleFor(position, position + movement, icons), frame);
         if (!moving) return pointerDistance;
+        if (chasingFast && frame > 0 && movement.Length / petScale.ScaleX >= 68 * frame)
+        {
+            runTravel += movement.Length / petScale.ScaleX;
+            pet.RunPhase = runTravel / RunStride;
+        }
         Left += movement.X;
         Top += movement.Y;
         pet.Walking = true;
         if (!cat && Math.Abs(movement.X) > 0.25) pet.FacingLeft = movement.X < 0;
         return pointerDistance;
-    }
-
-    private void AdvanceBound(Point position, Rect bounds, double progress, int strides, double frame)
-    {
-        if (boundGoal is null)
-        {
-            int sign = pet.FacingLeft ? -1 : 1;
-            double room = sign > 0 ? bounds.Right - position.X : position.X - bounds.Left;
-            if (room < strides * BoundStride * petScale.ScaleX) sign = -sign;
-            boundGoal = new Point(Math.Clamp(position.X + sign * (strides + 1) * BoundStride, bounds.Left, bounds.Right),
-                                  Math.Clamp(position.Y, bounds.Top, bounds.Bottom));
-            pet.FacingLeft = boundGoal.Value.X < position.X;
-            boundTravel = 0;
-            catPace.Stop();
-        }
-        double desired = Math.Clamp(progress, 0, 1) * strides * BoundStride;
-        double step = Math.Clamp(desired - boundTravel, 0, 155 * frame) * petScale.ScaleX;
-        var next = DesktopRoam.WanderToward(position, boundGoal.Value, bounds, step, icons);
-        var delta = next - position;
-        if (delta.LengthSquared > .000001)
-        {
-            boundTravel += delta.Length / petScale.ScaleX;
-            Left += delta.X;
-            Top += delta.Y;
-            ResizePet(DesktopRoam.ScaleFor(position, next, icons), frame);
-        }
-        pet.BoundPhase = delta.LengthSquared > .000001 || progress < .03 ? boundTravel / BoundStride : -1;
     }
 
     private void ResizePet(double target, double frame)
@@ -746,8 +718,9 @@ sealed class PetWindow : Window
     internal void StartPlay(Play activity)
     {
         ReleaseHighFivePointer();
-        boundGoal = null;
-        pet.BoundPhase = -1;
+        chasingFast = false;
+        runTravel = 0;
+        pet.RunPhase = -1;
         pet.Activity = activity == Play.Nap && pet.Activity == Play.Nap ? Play.Wake : activity;
         pet.PlayTime = 0;
         playingSince = clock.Elapsed.TotalSeconds;

@@ -12,7 +12,7 @@ PITCH = (-16, 0, 16)
 EYES = ((0, 0), (-0.074, 0), (0.074, 0), (0, 0.065), (0, -0.065))
 
 
-def bake_faces(scene, head, skin, closed, eye_parts, out):
+def bake_faces(scene, head, skin, closed, eye_parts, out, clip):
     skin.hide_render = True
     for obj in scene.objects:
         if obj.parent and obj.parent.name in ("Petting glove", "Yarn ball"):
@@ -64,7 +64,14 @@ def bake_faces(scene, head, skin, closed, eye_parts, out):
         lids.append(lid)
     for py, pitch in enumerate(PITCH):
         for hx, yaw in enumerate(YAW):
-            head.rotation_euler = (math.radians(pitch), 0, math.radians(-yaw))
+            head.rotation_euler = (
+                math.radians(
+                    pitch * (0.55 if clip == "Focus" else 1)
+                    + (11 if clip == "Focus" else 0)
+                ),
+                0,
+                math.radians(-yaw),
+            )
             for e in range(7):
                 for attr, colors in globe_data:
                     attr.data.foreach_set("color", colors[e if e < 5 else 0])
@@ -75,6 +82,10 @@ def bake_faces(scene, head, skin, closed, eye_parts, out):
                 for obj in eye_parts:
                     obj.hide_render = e == 6
                 index = (py * len(YAW) + hx) * 7 + e
-                scene.render.filepath = str(out / f"Look-{index:02}.png")
+                scene.render.filepath = str(out / f"{clip}-{index:02}.png")
                 bpy.ops.render.render(write_still=True)
+    for attr, colors in globe_data:
+        attr.data.foreach_set("color", colors[0])
+    for lid in lids:
+        bpy.data.objects.remove(lid, do_unlink=True)
     skin.hide_render = False

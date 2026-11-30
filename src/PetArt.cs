@@ -19,8 +19,13 @@ sealed class RoamTricks(Random? random = null)
     private double startsAt = 3.5;
     private double? activeSince;
 
-    public RoamPose Update(double elapsed, bool free)
+    public RoamPose Update(double elapsed, bool free, bool allowHop = true)
     {
+        if (!allowHop && next == 0)
+        {
+            next = 1;
+            activeSince = null;
+        }
         if (activeSince is { } started)
         {
             var (trick, duration) = Sequence[next];
@@ -90,7 +95,7 @@ sealed class PetArt : FrameworkElement
     private double walkRun;
     private double lastWalkAt;
     internal CatLook CatLook { get; set; }
-    internal double BoundPhase { get; set; } = -1;
+    internal double RunPhase { get; set; } = -1;
     public Vector LookAt { get; set; }
     public PointerPose PointerPose { get; set; }
 
@@ -120,7 +125,7 @@ sealed class PetArt : FrameworkElement
         {
             double weight = Math.Min(walkRun / 7, 1) * Math.Clamp(1 - (Time - lastWalkAt) / .17, 0, 1);
             sprite.DrawScene(dc, draw, new PetScene(Activity, Time, PlayTime, RoamPose, PointerPose,
-                FacingLeft, IsBeingDragged, spriteWalking, WalkDistance, horizontalTravel, weight, CatLook, BoundPhase));
+                FacingLeft, IsBeingDragged, spriteWalking, WalkDistance, horizontalTravel, weight, CatLook, RunPhase));
             return;
         }
 

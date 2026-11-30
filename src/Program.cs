@@ -261,7 +261,7 @@ static class Program
                 && atlas.Frame(clip, .25, true) != atlas.Frame(clip, .5, true),
                 $"{clip} lost its loop or gait phases");
         }
-        foreach (var clip in new[] { "Bat", "Kick", "Pet", "Fetch", "Rest", "Hop", "Stretch", "Paw", "Sniff" })
+        foreach (var clip in new[] { "Bat", "Kick", "Pet", "Fetch", "Rest", "Run", "Feed", "Focus", "Stretch", "Paw", "Sniff" })
             Require(atlas.Frame(clip, .5) != atlas.Frame(clip, 0)
                 && atlas.Frame(clip, 1).PixelWidth == 272, $"{clip} is missing its action frames");
         for (int i = 0; i <= 11; i++)
@@ -299,7 +299,7 @@ static class Program
             for (int i = 0; i < count; i++)
             {
                 double phase = i / (double)count;
-                for (int row = 0; row < 6; row++)
+                for (int row = 0; row < 8; row++)
                 {
                     var s = new PetScene(row == 2 ? Play.Pat : Play.None, phase,
                         phase * Play.Pat.Duration(), row == 1 ? new RoamPose(RoamTrick.Kick, phase) : default,
@@ -311,7 +311,10 @@ static class Program
                             Look = new CatLook(aim, aim, i == 13 ? 2 : i is 12 or 14 ? 1 : 0) };
                     }
                     if (row == 4) s = s with { Dragging = true, PlayTime = phase / 1.65 };
-                    if (row == 5) s = s with { Roam = new(RoamTrick.Hop, phase), BoundPhase = phase };
+                    if (row == 5) s = s with { Walking = true, RunPhase = phase,
+                        Look = new(new Vector(.79,.16), new Vector(.92,.12), 0) };
+                    if (row == 6) s = s with { Activity = Play.Feed, PlayTime = phase * Play.Feed.Duration() };
+                    if (row == 7) s = s with { Activity = Play.Nap, PlayTime = phase * 2 };
                     dc.PushTransform(new TranslateTransform(i % 8 * width, (row * 4 + i / 8) * height));
                     dc.PushTransform(new ScaleTransform(2, 2));
                     cat.DrawScene(dc, draw, s);
@@ -320,7 +323,7 @@ static class Program
                 }
             }
         }
-        var image = new RenderTargetBitmap(8 * width, 24 * height, 96, 96, PixelFormats.Pbgra32);
+        var image = new RenderTargetBitmap(8 * width, 32 * height, 96, 96, PixelFormats.Pbgra32);
         image.Render(visual);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(image));
@@ -399,18 +402,15 @@ static class Program
                     pet.PlayTime = (tick + 1) * .03;
                     window.AdvanceMotion(target, time += 0.03, 0.03);
                 }
-                if (activity == Play.Dance)
-                    Require((window.Left, window.Top) != location && pet.BoundPhase > 0,
-                        "The requested bound did not advance on the desktop");
-                else Require((window.Left, window.Top) == location,
-                    $"{activity} moved the cat window");
+                Require((window.Left, window.Top) == location && pet.RunPhase < 0,
+                    $"{activity} launched an unrequested chase");
                 location = (window.Left, window.Top);
             }
 
             window.StartPlay(Play.None);
             foreach (var (trick, start, finish) in new[]
             {
-                (RoamTrick.Hop, 4.0, 5.6), (RoamTrick.Dribble, 14.0, 16.6), (RoamTrick.Kick, 25.0, 26.8)
+                (RoamTrick.Dribble, 4.0, 6.6), (RoamTrick.Kick, 16.0, 17.8), (RoamTrick.Dribble, 27.0, 29.6)
             })
             {
                 location = (window.Left, window.Top);
@@ -418,9 +418,8 @@ static class Program
                 window.AdvanceMotion(target, start, 0.03);
                 window.AdvanceMotion(target, start + 0.3, 0.03);
                 Require(pet.RoamPose.Trick == trick, $"Missing {trick}");
-                if (trick == RoamTrick.Hop)
-                    Require((window.Left, window.Top) != location && pet.BoundPhase > 0, "Bound ran in place");
-                else Require((window.Left, window.Top) == location && scale.ScaleX == size, $"{trick} drifted");
+                Require(pet.RunPhase < 0 && (window.Left, window.Top) == location && scale.ScaleX == size,
+                    $"{trick} triggered a sprint or drifted");
                 window.AdvanceMotion(target, finish, 0.03);
             }
             // Replay cursor movement through the desktop conversion and tracker.
@@ -436,6 +435,18 @@ static class Program
                 Require(pet.CatLook.Head.X * side > .35 && pet.CatLook.Eyes.X * side > .35
                     && pet.CatLook.Head.Y * side < -.15, "The face failed to follow the desktop cursor");
             }
+            window.PlaceAnchor(new Point(x, work.Top + work.Height / 2), 40);
+            bool ran = false;
+            for (int tick = 0; tick < 72; tick++)
+            {
+                var pixel = window.PointToScreen(new Point(288 + 171, 219 + 18 * Math.Sin(tick * .34)));
+                window.AdvanceMotion(new System.Drawing.Point((int)pixel.X, (int)pixel.Y), 41 + tick / 30d, 1 / 30d);
+                ran |= pet.RunPhase > 0;
+            }
+            Require(ran, "A moving distant cursor did not trigger the faster gait");
+            var close = window.PointToScreen(new Point(288 + 68, 219));
+            window.AdvanceMotion(new System.Drawing.Point((int)close.X,(int)close.Y),43.5,1/30d);
+            Require(pet.RunPhase < 0, "The cat kept sprinting next to the cursor");
             Require(pet.CaptureMouse(), "Could not capture the pet for a pickup");
             window.UpdatePickup(time + 1, true, default);
             Require(pet.IsBeingDragged, "Holding the captured cat failed to start its struggle");
@@ -826,7 +837,7 @@ static class Program
                     {
                         Play.Feed => (.95, "吃零食"),
                         Play.Fetch => (.98, "扑球"),
-                        Play.Dance => (.44, "轻跳"),
+                        Play.Dance => (.44, "伸展"),
                         Play.Stretch => (1.42, "伸懒腰"),
                         Play.Umbrella => (2.03, "躲到伞下"),
                         _ when performance.Trick == RoamTrick.Dribble => (time, "拨球"),

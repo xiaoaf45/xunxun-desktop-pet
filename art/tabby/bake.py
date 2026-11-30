@@ -11,6 +11,9 @@ from bpy_extras.object_utils import world_to_camera_view
 
 out = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 out.mkdir(parents=True, exist_ok=True)
+sys.path.insert(0, str(Path(__file__).parent))
+import gallop
+
 scene = bpy.context.scene
 camera = scene.camera
 scene.render.resolution_x, scene.render.resolution_y = 272, 244
@@ -69,9 +72,9 @@ def rotated(points, pivot, angle):
     )
 
 
-def pose_body(targets, bob, tail, lean, hang):
+def pose_body(targets, bob, tail, lean, hang, gather=None):
     pivot = np.array((0.0, 0.0, 1.38))
-    body = rotated(rest, pivot, lean) + up * bob
+    body = rotated(gallop.spine(rest, gather, forward), pivot, lean) + up * bob
     result = body.copy()
     for i, ((step, lift), foot) in enumerate(zip(targets, feet)):
         bend = -1 if i % 2 else 1
@@ -79,7 +82,10 @@ def pose_body(targets, bob, tail, lean, hang):
         knee = (hip + foot) / 2 + forward * (0.235 * bend)
         # Solve both segments in the leg's bend plane; preserve lengths on swing and contact.
         ankle = foot + forward * step + up * lift
-        H = rotated(hip[None, :], pivot, lean)[0] + up * bob
+        H = (
+            rotated(gallop.spine(hip[None, :], gather, forward), pivot, lean)[0]
+            + up * bob
+        )
         delta = ankle - H
         df, dh = delta @ forward, delta[2]
         span = math.hypot(df, dh)
@@ -102,6 +108,15 @@ def pose_body(targets, bob, tail, lean, hang):
         result += (limb - body) * (weights[:, i] * legmask)[:, None]
     result[:, 1] += tailweight * tail
     result[:, 0] += tailweight * 0.32 * tail
+    # Stream the tail behind the pelvis during fast pursuit.
+    root = np.array((0.77, 0.49, 1.45)) + up * bob
+    rel = rest - np.array((0.77, 0.49, 1.45))
+    tail_blend = ease(0.02, 0.45, rel[:, 0] + 0.42 * rel[:, 2]) * ease(
+        -0.28, 0.0, rel[:, 2]
+    )
+    if gather is not None:
+        stream = rotated(result, root, 0.86 - 0.19 * gather)
+        result += (stream - result) * tail_blend[:, None]
     if hang:
         result = rotated(result, np.array(neck), hang)
     skin.data.vertices.foreach_set("co", (result - origin).astype("f").ravel())
@@ -223,6 +238,43 @@ for side in ("near", "far"):
     o.matrix_parent_inverse = head.matrix_world.inverted()
     o.data.materials.append(mat("Lash " + side, (0.12, 0.047, 0.018)))
     closed.append(o)
+# All mouth props share the lip landmark in head space, including during head turns.
+lip = bpy.data.objects["philtrum"].matrix_world.translation + Vector(
+    (0, -0.035, -0.065)
+)
+
+
+def at_lip(name, delta, size, material):
+    obj = ellipsoid(name, lip + Vector(delta), size, material)
+    obj.parent = head
+    obj.matrix_parent_inverse = head.matrix_world.inverted()
+    return obj
+
+
+mouth = at_lip(
+    "Open mouth",
+    (0, -0.015, -0.045),
+    (0.125, 0.047, 0.089),
+    mat("Mouth cocoa", (0.09, 0.018, 0.015)),
+)
+tongue = at_lip(
+    "Tongue",
+    (0, -0.054, -0.077),
+    (0.086, 0.030, 0.034),
+    mat("Tongue coral", (0.90, 0.26, 0.25)),
+)
+bite = at_lip(
+    "Salmon bite",
+    (0, -0.13, -0.04),
+    (0.135, 0.096, 0.082),
+    mat("Salmon", (0.94, 0.31, 0.12)),
+)
+ears = [o for o in head.children if o.name.startswith("Ear |")]
+brows = [o for o in head.children if o.name.startswith("Brow |")]
+base = {o.name: o.location.copy() for o in [*ears, *brows, bite, tongue, mouth]}
+for o in [mouth, tongue, bite]:
+    o.hide_render = True
+run_offsets = []
 clips = {
     "Stand": 1,
     "Walk": 32,
@@ -231,33 +283,43 @@ clips = {
     "Pet": 18,
     "Paw": 12,
     "Sniff": 8,
-    "Rest": 12,
+    "Rest": 3,
     "Stretch": 12,
-    "Hop": 32,
+    "Run": 32,
     "Drag": 24,
     "Fetch": 20,
     "ShortWalk": 24,
     "Look": 147,
+    "Focus": 147,
+    "Feed": 32,
 }
 meta = {}
 anchors = []
 for name, count in clips.items():
     meta[name] = [sum(v[1] for v in meta.values()), count]
     selected = sys.argv[sys.argv.index("--") + 2 :]
-    if selected and name not in selected:
+    if name == "Rest" or (selected and name not in selected):
         continue
     camera.data.ortho_scale = 5.98 if name == "Drag" else 5.65
-    if name == "Look":
+    if name in ("Look", "Focus"):
         sys.path.insert(0, str(Path(__file__).parent))
         from faces import bake_faces
 
         head.location = neck
         for obj in head.children:
             obj.hide_render = False
-        bake_faces(scene, head, skin, closed, eye_parts, out)
+        for o in [mouth, tongue, bite]:
+            o.hide_render = True
+        for o in brows:
+            side = 1 if "near" in o.name else -1
+            o.location = base[o.name] + Vector((0, -0.024, -0.055)) * (name == "Focus")
+            o.rotation_euler.y = -side * 0.32 * (name == "Focus")
+        for o in ears:
+            o.rotation_euler.x = -0.22 * (name == "Focus")
+        bake_faces(scene, head, skin, closed, eye_parts, out, name)
         continue
     for j in range(count):
-        loop = name in ("Walk", "ShortWalk", "Drag", "Hop")
+        loop = name in ("Walk", "ShortWalk", "Drag", "Run")
         p = j / (count if loop else max(1, count - 1))
         wave = math.sin(p * math.tau)
         steps = np.zeros((4, 2))
@@ -343,67 +405,23 @@ for name, count in clips.items():
         elif name == "Sniff":
             pitch = -0.23 * p
             bob = -0.095 * p
-        elif name == "Rest":
-            bob = -0.77 * p
-            pitch = -0.18 * p
-            roll = 0.18 * p
-            close = p > 0.52
-            steps[:, 0] = [-0.14 * p, -0.22 * p, -0.14 * p, -0.22 * p]
+        elif name == "Feed":
+            reach = ease(0.05, 0.42, p) * (1 - ease(0.68, 1, p))
+            bob = -0.12 * reach
+            pitch = 0.24 * reach
+            close = 0.58 < p < 0.76
         elif name == "Stretch":
             a = math.sin(math.pi * p)
             steps[[1, 3], 0] = 0.44 * a
             bob = -0.24 * a
             pitch = -0.24 * a
             close = a > 0.7
-        elif name == "Hop":
-            # Separate hind push-off and forefoot landing contact intervals.
-            stride = 2.35
-            for i in range(4):
-                fore = i % 2
-                touchdown = (0.61 if fore else 0.02) + (0.035 if i >= 2 else 0)
-                support = 0.26 if fore else 0.27
-                t = (p - touchdown) % 1
-                bias = 0.17 if fore else -0.11
-                first = bias + stride * support / 2
-                last = first - stride * support
-                if t < support:
-                    steps[i, 0] = first - stride * t
-                else:
-                    # Fold under the chest, reach with the forefeet; the hocks
-                    # trail the takeoff before gathering underneath the hips.
-                    swing = (t - support) / (1 - support)
-                    points = (
-                        [
-                            (last, 0),
-                            (-0.34, 0.32),
-                            (-0.08, 0.58),
-                            (0.51, 0.36),
-                            (first, 0),
-                        ]
-                        if fore
-                        else [
-                            (last, 0),
-                            (-0.67, 0.20),
-                            (-0.24, 0.66),
-                            (0.43, 0.45),
-                            (first, 0),
-                        ]
-                    )
-                    segment = min(int(swing * 4), 3)
-                    blend = ease(0, 1, swing * 4 - segment)
-                    steps[i] = (
-                        np.array(points[segment]) * (1 - blend)
-                        + np.array(points[segment + 1]) * blend
-                    )
-            yaw = -0.53 + 0.05 * wave
-            bob = (
-                -0.29 * bell(p, 0.12, 0.105)
-                + 0.31 * bell(p, 0.46, 0.14)
-                - 0.22 * bell(p, 0.77, 0.105)
-            )
-            lean = 0.16 * bell(p, 0.28, 0.13) - 0.14 * bell(p, 0.61, 0.12)
-            pitch = -0.11 * bell(p, 0.59, 0.13)
-            tail = 0.26 * math.sin(p * math.tau - 0.65)
+        elif name == "Run":
+            steps[:] = [gallop.foot(p, i) for i in range(4)]
+            fold = gallop.gather(p)
+            bob = -0.22 + 0.085 * math.cos(2 * math.pi * p)
+            lean = -0.095 * math.sin(2 * math.pi * (p - 0.05))
+            tail = 0.08 * wave
         elif name == "Drag":
             hang = 0.58 + 0.075 * wave
             for i in range(4):
@@ -417,19 +435,61 @@ for name, count in clips.items():
             roll = 0.12 * math.cos(p * math.tau)
             pitch = 0.11
             tail = 0.41 * math.sin(p * math.tau - 0.8)
-        pose_body(steps, bob, tail, lean, hang)
+        pose_body(
+            steps, bob, tail, lean, hang, gallop.gather(p) if name == "Run" else None
+        )
         tilted_neck = rotated(
             np.array(neck)[None, :], np.array((0.0, 0.0, 1.38)), lean
         )[0]
         head.location = Vector(tilted_neck) + Vector((shift, 0, bob))
+        if name == "Run":
+            offset = Vector(forward) * (0.23 - 0.065 * fold) + Vector(
+                (0, 0, -0.36 + 0.06 * wave)
+            )
+            head.location += offset
+            u = world_to_camera_view(scene, camera, head.location)
+            v = world_to_camera_view(scene, camera, neck)
+            run_offsets.append(
+                [round((v.x - u.x) * 136, 3), round((v.y - u.y) * 122, 3)]
+            )
         head.rotation_euler = (pitch, roll, yaw)
-        body_only = name in ("Stand", "Walk", "ShortWalk", "Paw", "Sniff")
+        body_only = name in ("Stand", "Walk", "ShortWalk", "Paw", "Sniff", "Run")
         for obj in head.children:
             obj.hide_render = body_only
         for o in closed:
             o.hide_render = body_only or not close
         for o in eye_parts:
             o.hide_render = body_only or close
+        startled = name == "Drag"
+        happy = name == "Pet" and close
+        eating = name == "Feed"
+        mouth.hide_render = not (startled or happy or (eating and 0.23 < p < 0.86))
+        tongue.hide_render = not (happy or (eating and 0.47 < p < 0.86))
+        mouth.scale = (
+            (0.088, 0.055, 0.12)
+            if startled
+            else (0.15, 0.055, 0.07 if happy else 0.055 + 0.04 * abs(math.sin(18 * p)))
+        )
+        tongue.location = (
+            base[tongue.name]
+            + Vector((0.048, -0.035, 0.065)) * bell(p, 0.79, 0.055) * eating
+        )
+        for o in brows:
+            side = 1 if "near" in o.name else -1
+            o.location = base[o.name] + Vector(
+                (0, -0.016, 0.09 * startled + 0.045 * happy)
+            )
+            o.rotation_euler.y = side * (0.28 * startled + 0.12 * happy)
+        for o in ears:
+            side = 1 if "near" in o.name else -1
+            o.rotation_euler.x = 0
+            o.rotation_euler.y = side * (0.24 * startled + 0.14 * happy)
+        bite.hide_render = not eating or p >= 0.58 or p < 0.02
+        if eating:
+            approach = 1 - ease(0.035, 0.41, p)
+            bite.location = base[bite.name] + Vector((-0.85, -0.41, -0.35)) * approach
+            amount = ease(0, 0.10, p) * (1 - ease(0.42, 0.58, p))
+            bite.scale = Vector((0.135, 0.096, 0.082)) * amount
         for o in hand.children:
             o.hide_render = not hand_on
         for o in ball.children:
@@ -440,6 +500,8 @@ for name, count in clips.items():
             anchors.append([round(WIDTH * (1 - uv.x), 3), round(122 * (1 - uv.y), 3)])
         scene.render.filepath = str(out / f"{name}-{j:02}.png")
         bpy.ops.render.render(write_still=True)
+if run_offsets:
+    (out / "run-neck.json").write_text(json.dumps(run_offsets))
 if not selected or "Paw" in selected:
     (out / "clips.json").write_text(
         json.dumps(

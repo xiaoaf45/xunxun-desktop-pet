@@ -1,4 +1,4 @@
-﻿"""Pack the transparent Blender renders and projected paw contacts into WPF resources."""
+"""Pack the transparent Blender renders and projected paw contacts into WPF resources."""
 
 import json
 import sys
@@ -7,14 +7,19 @@ from PIL import Image, ImageOps
 
 source, target = map(Path, sys.argv[1:])
 manifest = json.loads((source / "clips.json").read_text())
+manifest["runNeck"] = json.loads((source / "run-neck.json").read_text())
 count = sum(length for _, length in manifest["clips"].values())
-width, height, columns = 272, 244, 12
+width, height, columns = 272, 244, 20
 sheet = Image.new("RGBA", (columns * width, (count + columns - 1) // columns * height))
+sleep = Image.open(Path(__file__).with_name("rest-poses.png")).convert("RGBA")
 for clip, (start, length) in manifest["clips"].items():
     for i in range(length):
-        frame = ImageOps.mirror(
-            Image.open(source / f"{clip}-{i:02}.png").convert("RGBA")
-        )
+        if clip == "Rest":
+            frame = sleep.crop((i * width, 0, (i + 1) * width, height))
+        else:
+            frame = ImageOps.mirror(
+                Image.open(source / f"{clip}-{i:02}.png").convert("RGBA")
+            )
         assert frame.size == (width, height)
         box = frame.getchannel("A").getbbox()
         assert (

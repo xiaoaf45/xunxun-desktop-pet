@@ -17,11 +17,6 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
 
     private readonly record struct Pose(string Clip, double Phase = 0, bool Loop = false, double Lift = 0);
 
-    private static Pose Bound(PetScene state)
-    {
-        return state.BoundPhase < 0 ? new("Stand") : new("Hop", state.BoundPhase, true);
-    }
-
     private static Pose SelectPose(PetScene s)
     {
         if (s.Dragging) return new("Drag", s.PlayTime * 1.65, true, -4);
@@ -32,22 +27,22 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
             case Play.Pat: return new("Pet", p);
             case Play.Rub: return new("Pet", p < .5 ? p * 1.82 : .91 - (p - .5) * 1.82);
             case Play.Fetch: return new("Fetch", p);
-            case Play.Dance: return Bound(s);
-            case Play.Nap: return new("Rest", Ease(s.PlayTime / .65));
+            case Play.Dance: return new("Stretch", p);
+            case Play.Nap: return new("Rest", Ease(s.PlayTime / 1.30));
             case Play.Wake: return p < .5 ? new("Rest", 1 - Ease(p * 2)) : new("Stretch", (p - .5) * 2);
             case Play.Stretch: return new("Stretch", p);
             case Play.HighFive: return new("Paw", RaisedPaw(p));
-            case Play.Feed:
+            case Play.Feed: return new("Feed", p);
             case Play.Drink: return new("Sniff", envelope * (.83 + .17 * Math.Cos(s.PlayTime * 14)));
             case Play.Newspaper: return new("Paw", envelope * .68);
             case Play.Umbrella: return new("Sniff", envelope * .35);
         }
         switch (s.Roam.Trick)
         {
-            case RoamTrick.Hop: return Bound(s);
             case RoamTrick.Dribble: return new("Bat", s.Roam.Progress * 2 % 1);
             case RoamTrick.Kick: return new("Kick", s.Roam.Progress);
         }
+        if (s.Walking && s.RunPhase >= 0) return new("Run", s.RunPhase, true);
         if (s.Pointer == PointerPose.Paw) return new("Paw", RaisedPaw(0));
         if (s.Pointer == PointerPose.Sniff) return new("Sniff", .64);
         if (s.Walking || s.GaitAmount > .15)
@@ -67,7 +62,7 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
             dc.PushTransform(new ScaleTransform(1, 1 + .005 * Math.Sin(state.Time * 2.6), 67, 108));
         dc.DrawImage(TabbyMotion.Assets.Value.Frame(pose.Clip, pose.Phase, pose.Loop),
             new Rect(0, pose.Lift, PetArt.CanvasWidth, 122));
-        if (pose.Clip is "Stand" or "Walk" or "ShortWalk" or "Paw" or "Sniff")
+        if (pose.Clip is "Stand" or "Walk" or "ShortWalk" or "Paw" or "Sniff" or "Run")
         {
             double mirror = state.FacingLeft ? -1 : 1;
             var aim = state.Look.Head;
@@ -87,7 +82,10 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
                 "Walk" or "ShortWalk" => .58 - .38 * Math.Sin(pose.Phase * Math.Tau * 2),
                 _ => 0
             };
-            dc.DrawImage(TabbyMotion.Assets.Value.Frame("Look", index / 146d), new Rect(0, nod, 136, 122));
+            bool running = pose.Clip == "Run";
+            var offset = running ? TabbyMotion.Assets.Value.RunNeck(pose.Phase) : new Point(0, nod);
+            dc.DrawImage(TabbyMotion.Assets.Value.Frame(running ? "Focus" : "Look", index / 146d),
+                new Rect(offset.X, offset.Y, 136, 122));
         }
         if (breathing) dc.Pop();
         if (!state.Dragging) DrawProp(dc, draw, state);
@@ -103,12 +101,10 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
         switch (s.Activity)
         {
             case Play.Drink:
-            case Play.Feed:
                 double y = 80 - 20 * visible;
                 dc.PushTransform(new TranslateTransform(94, y));
                 draw.Shape(dc, "M-8,-2 Q-7,6 -3,7 L4,7 Q8,5 9,-2 Z", "#83BFB8", "#507E7C", .9);
-                draw.Oval(dc, .5, -2, 8.5, 2.4, s.Activity == Play.Drink ? "#BFEBF4" : "#BA8255", "#507E7C", .8);
-                if (s.Activity == Play.Feed) draw.Oval(dc, 1, -3.5, 2.7, 1.7, "#D69B64");
+                draw.Oval(dc, .5, -2, 8.5, 2.4, "#BFEBF4", "#507E7C", .8);
                 dc.Pop();
                 break;
             case Play.Newspaper:

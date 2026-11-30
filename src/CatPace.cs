@@ -6,6 +6,7 @@ namespace XunXun;
 sealed class CatPace
 {
     internal static readonly DesktopRoam.Pace Route = new(36, 68, 35);
+    internal static readonly DesktopRoam.Pace Chase = new(36, 138, 105);
     private const double Acceleration = 170;
     private const double TurnPause = .11;
     private bool? turn;

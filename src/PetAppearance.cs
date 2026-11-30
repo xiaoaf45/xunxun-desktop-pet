@@ -12,7 +12,7 @@ readonly record struct PetPose(double Stride, double Kick, double Wiggle, double
     PetExpression Expression, Vector Gaze, double MouthMotion, bool Blush, bool Blink);
 
 readonly record struct PetScene(Play Activity, double Time, double PlayTime, RoamPose Roam, PointerPose Pointer,
-    bool FacingLeft, bool Dragging, bool Walking, double WalkDistance, double HorizontalTravel, double GaitAmount, CatLook Look = default, double BoundPhase = -1);
+    bool FacingLeft, bool Dragging, bool Walking, double WalkDistance, double HorizontalTravel, double GaitAmount, CatLook Look = default, double RunPhase = -1);
 
 abstract class PetAppearance(string id, string name)
 {
