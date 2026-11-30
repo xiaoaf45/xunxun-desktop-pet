@@ -25,6 +25,13 @@ static class CatGait
         return new(index, Origins[index], phase - index * StepDistance);
     }
 
+    // Cels 0 and 4 are the two supported poses in the walk cycle.
+    public static int RestAt(double distance)
+    {
+        double phase = distance % CycleDistance / CycleDistance;
+        return phase is >= .25 and < .75 ? FrameCount / 2 : 0;
+    }
+
     private static double[] Register()
     {
         var origins = new double[FrameCount];

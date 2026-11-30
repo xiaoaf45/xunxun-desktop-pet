@@ -94,7 +94,12 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
 
         var cel = sample.Visible;
         if (cel is >= Cel.Walk0 and <= Cel.Walk7)
-            DrawWalk(dc, cel, CatGait.At(state.WalkDistance), state.HorizontalTravel);
+        {
+            double distance = state.Walking
+                ? state.WalkDistance
+                : CatGait.RestAt(state.WalkDistance) * CatGait.StepDistance;
+            DrawWalk(dc, cel, CatGait.At(distance), state.HorizontalTravel);
+        }
         else
             DrawCel(dc, cel);
 
@@ -149,7 +154,7 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
         {
             PointerPose.Sniff => Cel.Sniff,
             PointerPose.Paw => Cel.PawOffer,
-            _ => Cel.Stand
+            _ => state.WalkDistance > 0 ? (Cel)((int)Cel.Walk0 + CatGait.RestAt(state.WalkDistance)) : Cel.Stand
         }), 0, 0);
     }
 

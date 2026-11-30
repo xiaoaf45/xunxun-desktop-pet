@@ -101,6 +101,8 @@ sealed class PetArt : FrameworkElement
     internal void AdvanceWalk(Vector movement)
     {
         double distance = movement.Length;
+        if (distance > 0 && !spriteWalking && WalkDistance > 0)
+            WalkDistance = CatGait.RestAt(WalkDistance) * CatGait.StepDistance;
         spriteWalking = distance > 0;
         if (!spriteWalking) return;
         WalkDistance += distance;

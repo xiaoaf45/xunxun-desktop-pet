@@ -22,6 +22,7 @@ sealed class DesktopRoam(Random? random = null)
     private double followUntil;
 
     internal readonly record struct Display(string Name, Rect Frame, Rect Walk);
+    internal readonly record struct Pace(double Wander, double Follow, double BrakeRadius);
 
     internal readonly record struct Crossing(Point Entrance, Point Exit, bool Horizontal)
     {
@@ -96,23 +97,24 @@ sealed class DesktopRoam(Random? random = null)
     private static bool Near(double first, double second) => Math.Abs(first - second) < 1.5;
 
     public Point Step(Point position, Rect bounds, double time, double frame, Point? pointer, Rect[] icons,
-        Crossing? crossing = null, Display? currentDisplay = null, Display[]? displays = null)
+        Crossing? crossing = null, Display? currentDisplay = null, Display[]? displays = null, Pace? pace = null)
     {
         if (pointer is { } target)
         {
             destination = null;
             destinationDisplay = null;
             pauseUntil = 0;
+            double followStep = (pace?.Follow ?? FollowSpeed) * frame;
             if (crossing is { } route)
-                return MoveTowards(position, route.Aim(position), FollowSpeed * frame);
+                return MoveTowards(position, route.Aim(position), followStep);
             var offset = target - position;
             double distance = offset.Length;
             if (distance <= 45) return position;
             var stop = Clamp(target - offset * (45 / distance), bounds);
-            return MoveTowards(position, stop, FollowSpeed * frame);
+            return MoveTowards(position, stop, Brake(followStep, (stop - position).Length, pace?.BrakeRadius ?? 0));
         }
 
-        double speed = 58 + 10 * Math.Sin(time * 0.55);
+        double speed = pace?.Wander ?? 58 + 10 * Math.Sin(time * 0.55);
         if (destinationDisplay is { } planned && currentDisplay is { } active)
         {
             if (planned == active.Name)
@@ -131,7 +133,7 @@ sealed class DesktopRoam(Random? random = null)
             }
         }
         if (!bounds.Contains(position))
-            return MoveTowards(position, Clamp(position, bounds), 58 * frame);
+            return MoveTowards(position, Clamp(position, bounds), (pace?.Wander ?? 58) * frame);
 
         if (time < pauseUntil) return position;
         if (destination is { } last && (last - position).Length < 12)
@@ -163,8 +165,13 @@ sealed class DesktopRoam(Random? random = null)
             pickAt = time + 3.5 + random.NextDouble() * 5;
         }
 
-        return WanderToward(position, destination.Value, bounds, speed * frame, icons);
+        var goal = destination.Value;
+        return WanderToward(position, goal, bounds,
+            Brake(speed * frame, (goal - position).Length - 12, pace?.BrakeRadius ?? 0), icons);
     }
+
+    private static double Brake(double step, double remaining, double radius) =>
+        radius > 0 ? step * Math.Clamp(remaining / radius, .25, 1) : step;
 
     private Point RandomPoint(Rect bounds) =>
         new(bounds.Left + random.NextDouble() * bounds.Width, bounds.Top + random.NextDouble() * bounds.Height);

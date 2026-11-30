@@ -70,6 +70,7 @@ static class Program
                 await BriefingSelfTest.Check(directory);
                 CheckHighFivePointer();
                 CheckCatSpriteWalk();
+                CheckCatPace();
                 CheckCatActionAnchor();
                 var iconBounds = await Task.Run(DesktopIcons.Read).WaitAsync(TimeSpan.FromSeconds(6));
                 Require(!ReferenceEquals(PetCursors.Open, System.Windows.Input.Cursors.Hand)
@@ -120,7 +121,7 @@ static class Program
                 window.OpenButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Require(window.Current == stale, "A failed jump discarded the reminder");
                 File.WriteAllText(Path.Combine(directory, "self-test.txt"),
-                    "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, five-reminder layout and panel placement, briefing sources and scheduling B01–B10, noon weather notices B16, both pet appearances, calibrated cat walk contacts and in-place actions, appearance switching and settings, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
+                    "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, five-reminder layout and panel placement, briefing sources and scheduling B01–B10, noon weather notices B16, both pet appearances, cat walk contacts, pace, turns, and in-place actions, appearance switching and settings, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
                     + (nativeCrossing ? "PASS: two physical displays crossed using replayed pointer positions. " : "")
                     + $"Desktop icon bounds read: {iconBounds.Length}. "
                     + (activated ? "PASS: native foreground." : "UNVERIFIED: Windows did not grant foreground to automated run."));
@@ -267,6 +268,41 @@ static class Program
         pet.AdvanceWalk(new Vector(3, 4));
         pet.AdvanceWalk(default);
         Require(pet.WalkDistance == 5, "Idle time advanced the cat gait");
+        pet.AdvanceWalk(new Vector(11, 0));
+        pet.AdvanceWalk(default);
+        double rest = CatGait.RestAt(pet.WalkDistance) * cadence;
+        Require(rest == CatGait.CycleDistance / 2, "The cat did not settle on the nearer planted pose");
+        pet.AdvanceWalk(new Vector(1, 0));
+        Require(pet.WalkDistance == rest + 1, "The walk resumed on a suspended pose");
+    }
+
+    private static void CheckCatPace()
+    {
+        const double frame = 1 / 30d;
+        var pace = new CatPace();
+        var cruise = new Vector(CatPace.Route.Wander * frame, 0);
+        bool facingLeft = false;
+        var first = pace.Step(cruise, frame, 1, ref facingLeft);
+        var second = pace.Step(cruise, frame, 1, ref facingLeft);
+        Require(first.X > 0 && first.X < second.X && second.X < cruise.X, "The cat did not ease into its walk");
+        for (int i = 0; i < 12; i++) pace.Step(cruise, frame, 1, ref facingLeft);
+        Require(pace.Step(cruise, frame, 1, ref facingLeft) == cruise
+            && pace.Step(cruise, frame, .5, ref facingLeft) == cruise * .5, "The cat ignored its pace or scale");
+
+        Require(pace.Step(-cruise, frame, 1, ref facingLeft) == default && !facingLeft,
+            "The cat flipped direction while still walking");
+        for (int i = 0; i < 3; i++)
+            Require(pace.Step(-cruise, frame, 1, ref facingLeft) == default, "The cat moved during its turn");
+        Require(facingLeft && pace.Step(-cruise, frame, 1, ref facingLeft).X == -first.X,
+            "The cat did not ease back in after turning");
+
+        var roam = new DesktopRoam(new Random(3));
+        var bounds = new Rect(0, 0, 800, 480);
+        var position = new Point(100, 180);
+        double normal = (roam.Step(position, bounds, 1, frame, new Point(540, 180), []) - position).Length;
+        double far = (roam.Step(position, bounds, 1, frame, new Point(540, 180), [], pace: CatPace.Route) - position).Length;
+        double near = (roam.Step(position, bounds, 1, frame, new Point(154, 180), [], pace: CatPace.Route) - position).Length;
+        Require(near > 0 && near < far && far < normal, "The cat failed to slow down as it approached a target");
     }
 
     private static void CheckCatActionAnchor()
