@@ -41,9 +41,16 @@ sealed record BriefingOptions(bool Enabled = false, string Time = "08:30", bool 
         Keywords = BriefingClient.Text(Keywords, 160)
     };
 
+    public bool HasWeather => Weather && City is { Valid: true };
+
     public IEnumerable<BriefingSource> Sources()
     {
-        if (Weather && City is { Valid: true }) yield return BriefingSource.Weather;
+        if (HasWeather) yield return BriefingSource.Weather;
+        foreach (var source in DigestSources()) yield return source;
+    }
+
+    public IEnumerable<BriefingSource> DigestSources()
+    {
         if (Releases)
         {
             yield return BriefingSource.Claude;
@@ -61,14 +68,14 @@ sealed record BriefingOptions(bool Enabled = false, string Time = "08:30", bool 
     public string Key(BriefingSource source) => source switch
     {
         BriefingSource.Weather when City is { } city => FormattableString.Invariant(
-            $"weather:{city.Latitude:R},{city.Longitude:R}:{city.TimeZone}:{city.Label}"),
+            $"weather:noon:{city.Latitude:R},{city.Longitude:R}:{city.TimeZone}:{city.Label}"),
         BriefingSource.Github => $"github:{Topic}",
         _ => source.ToString()
     };
 }
 
 sealed record BriefingItem(string Id, string Title, string Detail, string Url, DateTimeOffset? Published = null,
-    bool Rain = false);
+    WeatherForecast? Forecast = null);
 sealed record BriefingSnapshot(BriefingSource Source, string Key, DateTimeOffset FetchedAt, BriefingItem[] Items);
 sealed record BriefingResult(BriefingSource Source, string Key, BriefingSnapshot? Snapshot, string? Error = null);
 
@@ -138,7 +145,11 @@ sealed class BriefingClient(HttpClient? client = null, TimeSpan? requestTimeout 
 
     private async Task<string> GetWeather(string endpoint, CancellationToken token)
     {
-        try { return await Get(endpoint + "&hourly=precipitation_probability", token).ConfigureAwait(false); }
+        try
+        {
+            return await Get(endpoint + "&hourly=temperature_2m,precipitation_probability,weather_code", token)
+                .ConfigureAwait(false);
+        }
         catch (Exception error) when (!token.IsCancellationRequested && (error is OperationCanceledException
             || error is HttpRequestException { StatusCode: null or >= HttpStatusCode.InternalServerError }))
         {
@@ -206,39 +217,59 @@ sealed class BriefingClient(HttpClient? client = null, TimeSpan? requestTimeout 
     {
         using var doc = JsonDocument.Parse(body);
         var daily = doc.RootElement.GetProperty("daily");
-        string? date = daily.GetProperty("time")[0].GetString();
-        if (!DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
-            || !daily.GetProperty("temperature_2m_min")[0].TryGetDouble(out var low)
-            || !daily.GetProperty("temperature_2m_max")[0].TryGetDouble(out var high)
-            || !double.IsFinite(low) || !double.IsFinite(high) || low > high)
+        daily.TryGetProperty("temperature_2m_min", out var lows);
+        daily.TryGetProperty("temperature_2m_max", out var highs);
+        if (!daily.TryGetProperty("time", out var dates) || dates.ValueKind != JsonValueKind.Array
+            || dates.GetArrayLength() == 0 || dates[0].ValueKind != JsonValueKind.String
+            || !DateOnly.TryParseExact(dates[0].GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var forecastDate)
+            || SeriesNumber(lows, 0) is not { } low || SeriesNumber(highs, 0) is not { } high || low > high)
             throw new InvalidDataException("Missing daily forecast.");
 
-        int? rain = null;
-        if (doc.RootElement.TryGetProperty("hourly", out var hourly)
-            && hourly.TryGetProperty("time", out var times)
-            && hourly.TryGetProperty("precipitation_probability", out var chances))
-        {
-            for (int i = 0; i < Math.Min(times.GetArrayLength(), chances.GetArrayLength()); i++)
-                if (times[i].GetString() is { Length: >= 16 } time
-                    && time.StartsWith(date + "T", StringComparison.Ordinal)
-                    && int.TryParse(time.AsSpan(11, 2), out int hour) && hour is >= 7 and <= 10
-                    && chances[i].ValueKind == JsonValueKind.Number && chances[i].TryGetInt32(out int percent)
-                    && percent is >= 0 and <= 100)
-                    rain = Math.Max(rain ?? 0, percent);
-        }
-
-        int? code = daily.TryGetProperty("weather_code", out var codes) && codes.GetArrayLength() > 0
-            && codes[0].ValueKind == JsonValueKind.Number && codes[0].TryGetInt32(out int value) ? value : null;
-        string forecast = code switch
+        daily.TryGetProperty("weather_code", out var codes);
+        string condition = SeriesNumber(codes, 0) switch
         {
             0 => "晴", >= 1 and <= 3 => "多云", 45 or 48 => "雾",
             >= 51 and <= 67 or >= 80 and <= 82 => "有雨",
             >= 71 and <= 77 or 85 or 86 => "降雪", >= 95 and <= 99 => "雷雨", _ => ""
         };
-        string morning = rain is { } chance ? $"07:00–10:00 最高降水概率 {chance}%" : "上午降水概率暂缺";
-        string detail = FormattableString.Invariant($"{date}  ·  {forecast}{(forecast.Length > 0 ? " " : "")}{low:0.#}–{high:0.#} °C  ·  {morning}");
-        return [new($"weather/{date}", city.Label, detail, "https://open-meteo.com/", Rain: rain >= 50)];
+        var hours = ParseWeatherHours(doc.RootElement, forecastDate);
+        WeatherForecast? forecast = null;
+        if (hours.Length > 0 && doc.RootElement.TryGetProperty("utc_offset_seconds", out var offset)
+            && offset.ValueKind == JsonValueKind.Number && offset.TryGetInt32(out int seconds) && seconds is >= -50400 and <= 50400)
+            forecast = new(forecastDate, seconds, hours);
+        int? rain = hours.Select(hour => hour.RainChance).Max();
+        string afternoon = rain is { } chance ? $"午后到晚间最高降水概率 {chance}%" : "午后到晚间降水概率暂缺";
+        string date = forecastDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string detail = FormattableString.Invariant($"{date}  ·  {condition}{(condition.Length > 0 ? " " : "")}{low:0.#}–{high:0.#} °C  ·  {afternoon}");
+        return [new($"weather/{date}", city.Label, detail, "https://open-meteo.com/", Forecast: forecast)];
     }
+
+    private static WeatherHour[] ParseWeatherHours(JsonElement root, DateOnly forecastDate)
+    {
+        if (!root.TryGetProperty("hourly", out var hourly) || hourly.ValueKind != JsonValueKind.Object
+            || !hourly.TryGetProperty("time", out var times) || times.ValueKind != JsonValueKind.Array) return [];
+
+        hourly.TryGetProperty("temperature_2m", out var temperatures);
+        hourly.TryGetProperty("precipitation_probability", out var chances);
+        hourly.TryGetProperty("weather_code", out var codes);
+        var hours = new List<WeatherHour>();
+        for (int i = 0; i < times.GetArrayLength(); i++)
+        {
+            if (times[i].ValueKind != JsonValueKind.String || !DateTime.TryParseExact(times[i].GetString(),
+                "yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
+                || DateOnly.FromDateTime(time) != forecastDate || time.Hour < WeatherForecast.FirstHour) continue;
+            double? chance = SeriesNumber(chances, i);
+            bool rain = SeriesNumber(codes, i) is >= 51 and <= 67 or >= 80 and <= 82 or >= 95 and <= 99;
+            hours.Add(new(time.Hour, SeriesNumber(temperatures, i), chance is >= 0 and <= 100 ? (int)chance.Value : null, rain));
+        }
+        return hours.ToArray();
+    }
+
+    private static double? SeriesNumber(JsonElement values, int index) =>
+        values.ValueKind == JsonValueKind.Array && index < values.GetArrayLength()
+        && values[index].ValueKind == JsonValueKind.Number && values[index].TryGetDouble(out double number)
+        && double.IsFinite(number) ? number : null;
 
     internal static BriefingItem[] ParseRelease(string body, BriefingSource source)
     {

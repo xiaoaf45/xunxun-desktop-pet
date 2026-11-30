@@ -16,7 +16,7 @@ static class BriefingSettingsWindow
         var body = new StackPanel();
         var (automatic, time) = ScheduleRow(body, "每天推送简报", options.Enabled, options.Time);
         var (recap, recapTime) = ScheduleRow(body, "今日任务小结", options.Recap, options.RecapTime);
-        var weather = AddCheck(body, "出门天气", options.Weather);
+        var weather = AddCheck(body, $"出门天气 · 每天 {BriefingSchedule.WeatherTime} 检查", options.Weather);
         var cityRow = new DockPanel { Margin = new Thickness(0, 4, 0, 6) };
         var lookup = PetWindow.Action("搜索城市", false);
         lookup.Margin = new Thickness(8, 0, 0, 0);
@@ -116,9 +116,9 @@ static class BriefingSettingsWindow
             result = new BriefingOptions(automatic.IsChecked == true, briefAt, weather.IsChecked == true,
                 choices.SelectedItem as BriefingCity ?? options.City, releases.IsChecked == true, github.IsChecked == true,
                 slug, news.IsChecked == true, keywords.Text, recap.IsChecked == true, recapAt).Normalize();
-            if (result.Enabled && !result.Sources().Any())
+            if (result.Enabled && !result.DigestSources().Any())
             {
-                error.Text = "请启用一个栏目，或为天气选定城市。";
+                error.Text = "请至少启用一个简报栏目，或关闭每天推送简报。天气提醒可独立启用。";
                 error.Visibility = Visibility.Visible;
                 return;
             }

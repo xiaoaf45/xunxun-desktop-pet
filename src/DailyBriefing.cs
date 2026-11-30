@@ -50,7 +50,8 @@ sealed class DailyBriefing : IDisposable
         state = LocalState.Read<BriefingState>(stateFile) ?? new();
         timer.Tick += (_, _) =>
         {
-            if (options.Enabled || options.Recap) Tick(DateTimeOffset.Now, DesktopActivity.IsActive());
+            if (options.Enabled || options.Recap || options.HasWeather)
+                Tick(DateTimeOffset.Now, DesktopActivity.IsActive());
         };
         timer.Start();
     }
@@ -80,26 +81,46 @@ sealed class DailyBriefing : IDisposable
             }
         }
 
-        if (!BriefingSchedule.IsDue(options.Enabled, options.Time, state.ShownDay, now)
-            || request is not null || !options.Sources().Any()) return;
+        if (request is not null) return;
+        if (BriefingSchedule.IsDue(options.HasWeather, BriefingSchedule.WeatherTime, state.WeatherDay, now))
+        {
+            if (state.WeatherFetchDay != day)
+            {
+                _ = Refresh(now, [BriefingSource.Weather], updated => updated with { WeatherFetchDay = day });
+                return;
+            }
+            var weather = BriefingSchedule.BuildWeather(options, state, now);
+            state = state with { WeatherDay = day };
+            SaveState();
+            if (weather is not null)
+            {
+                Announce("出门天气", weather.Copy, "查看天气", Show, weather.Rain ? Play.Umbrella : Play.None);
+                return;
+            }
+        }
+
+        if (!BriefingSchedule.IsDue(options.Enabled, options.Time, state.ShownDay, now)) return;
+        var sources = options.DigestSources().ToArray();
+        if (sources.Length == 0) return;
         if (state.FetchDay != day)
         {
-            _ = Refresh(now, automatic: true);
+            _ = Refresh(now, sources, updated => updated with { FetchDay = day });
             return;
         }
         var note = BriefingSchedule.Build(options, state, now);
         state = state with { ShownDay = day, Seen = note.Seen };
         SaveState();
         if (note.Copy.Length > 0)
-            Announce("每日简报", note.Copy, "查看简报", Show, note.Rain ? Play.Umbrella : Play.Newspaper);
+            Announce("每日简报", note.Copy, "查看简报", Show, Play.Newspaper);
     }
 
-    internal async Task Refresh(DateTimeOffset now, bool automatic = false)
+    internal Task Refresh(DateTimeOffset now) => Refresh(now, options.Sources().ToArray());
+
+    private async Task Refresh(DateTimeOffset now, BriefingSource[] sources,
+        Func<BriefingState, BriefingState>? markFetched = null)
     {
-        if (disposed || request is not null) return;
+        if (disposed || request is not null || sources.Length == 0) return;
         var current = options;
-        var sources = current.Sources().ToArray();
-        if (sources.Length == 0) return;
         using var next = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         request = next;
         Render();
@@ -108,7 +129,7 @@ sealed class DailyBriefing : IDisposable
             var results = await Task.WhenAll(sources.Select(source => client.Fetch(source, current, now, next.Token)));
             if (next.IsCancellationRequested || disposed) return;
             state = state.WithResults(results);
-            if (automatic) state = state with { FetchDay = BriefingSchedule.Day(now) };
+            if (markFetched is not null) state = markFetched(state);
             SaveState();
         }
         catch (OperationCanceledException) when (next.IsCancellationRequested) { }
@@ -161,17 +182,18 @@ sealed class DailyBriefing : IDisposable
         {
             var updated = BriefingSettingsWindow.Edit(viewer, options, client, lifetime.Token);
             if (updated is null || updated == options) return;
-            bool changedSources = !options.Sources().Select(options.Key).SequenceEqual(updated.Sources().Select(updated.Key));
+            bool changedWeather = options.HasWeather != updated.HasWeather
+                || options.Key(BriefingSource.Weather) != updated.Key(BriefingSource.Weather);
+            bool changedDigest = !options.DigestSources().Select(options.Key)
+                .SequenceEqual(updated.DigestSources().Select(updated.Key));
             options = updated;
             LocalState.Write(optionsFile, options);
-            if (changedSources)
+            if (changedWeather || changedDigest)
             {
                 request?.Cancel();
-                if (state.ShownDay != BriefingSchedule.Day(DateTimeOffset.Now))
-                {
-                    state = state with { FetchDay = null };
-                    SaveState();
-                }
+                if (changedWeather) state = state with { WeatherFetchDay = null };
+                if (changedDigest) state = state with { FetchDay = null };
+                SaveState();
             }
             Render();
         }
@@ -183,9 +205,12 @@ sealed class DailyBriefing : IDisposable
         if (sections is null || status is null || refreshButton is null) return;
         var sources = options.Sources().ToArray();
         refreshButton.IsEnabled = request is null && sources.Length > 0;
+        var schedules = new List<string>();
+        if (options.HasWeather) schedules.Add($"天气提醒 {BriefingSchedule.WeatherTime}");
+        if (options.Enabled && options.DigestSources().Any()) schedules.Add($"简报 {options.Time}");
         status.Text = request is not null ? "正在更新订阅…"
             : sources.Length == 0 ? "可在订阅设置中选择栏目。"
-            : options.Enabled ? $"自动推送  {options.Time}" : "自动推送已关闭，可手动刷新";
+            : schedules.Count > 0 ? string.Join("  ·  ", schedules) : "可手动刷新";
         sections.Children.Clear();
 
         if (options.Weather)

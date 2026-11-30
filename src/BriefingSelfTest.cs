@@ -13,9 +13,12 @@ namespace XunXun;
 static class BriefingSelfTest
 {
     internal const string Weather = """
-        {"daily":{"time":["2026-11-28"],"temperature_2m_min":[9],"temperature_2m_max":[16],"weather_code":[61]},
-         "hourly":{"time":["2026-11-28T06:00","2026-11-28T07:00","2026-11-28T08:00","2026-11-28T10:00",
-            "2026-11-28T11:00"],"precipitation_probability":[98,62,null,20,90]}}
+        {"utc_offset_seconds":28800,
+         "daily":{"time":["2026-11-28"],"temperature_2m_min":[9],"temperature_2m_max":[36],"weather_code":[61]},
+         "hourly":{"time":["2026-11-28T06:00","2026-11-28T11:00","2026-11-28T12:00","2026-11-28T14:00",
+            "2026-11-28T20:00","2026-11-28T22:00","2026-11-29T00:00"],
+            "temperature_2m":[9,36,24,35,22,15,8],"precipitation_probability":[98,90,20,50,null,15,100],
+            "weather_code":[61,61,1,3,3,2,61]}}
         """;
     internal const string Repositories = """
         {"incomplete_results":false,"items":[
@@ -74,10 +77,13 @@ static class BriefingSelfTest
             && cities[1].Label.Contains('甲') && cities[2].Label.Contains('乙'),
             "B02 duplicate city names or invalid coordinates were not handled");
         var weather = BriefingClient.ParseWeather(Weather, cities[0]).Single();
-        Require(weather.Rain && weather.Detail.Contains("62%") && weather.Detail.Contains("2026-11-28")
-            && weather.Detail.Contains("9–16"), "B02 invalid morning weather result");
-        var missing = BriefingClient.ParseWeather(Weather.Replace("[98,62,null,20,90]", "[98,null,null,null,90]"), cities[0]).Single();
-        Require(!missing.Rain && missing.Detail.Contains("暂缺"), "B02 missing hourly probabilities were treated as real values");
+        Require(weather.Detail.Contains("50%") && weather.Detail.Contains("2026-11-28")
+            && weather.Detail.Contains("9–36"), "B02 invalid afternoon weather result");
+        var missing = BriefingClient.ParseWeather(Weather.Replace("[98,90,20,50,null,15,100]", "[98,90,null,null,null,null,100]"), cities[0]).Single();
+        Require(missing.Detail.Contains("暂缺"), "B02 missing hourly probabilities were treated as real values");
+        Throws<InvalidDataException>(() => BriefingClient.ParseWeather(Weather.Replace("\"temperature_2m_min\":[9]",
+            "\"temperature_2m_min\":[]"), cities[0]), "B02 empty daily data was accepted");
+        CheckWeatherNotices(defaults with { City = cities[0] }, directory);
 
         var repos = BriefingClient.ParseRepos(Repositories);
         Require(repos.Select(row => row.Title).SequenceEqual(["two/agent", "one/agent", "three/agent"])
@@ -159,8 +165,62 @@ static class BriefingSelfTest
                 : Body("""{"daily":{"time":["2026-11-28"],"temperature_2m_min":[9],"temperature_2m_max":[16]}}"""))));
         var client = new BriefingClient(http);
         var fallback = await client.Fetch(BriefingSource.Weather, options, now, CancellationToken.None);
-        Require(fallback.Snapshot?.Items.Single().Detail.Contains("上午降水概率暂缺") == true,
+        Require(fallback.Snapshot?.Items.Single() is { Forecast: null } item && item.Detail.Contains("午后到晚间降水概率暂缺"),
             "B06 unavailable hourly forecast did not fall back to labeled daily values");
+    }
+
+    private static void CheckWeatherNotices(BriefingOptions options, string directory)
+    {
+        var at = new DateTimeOffset(2026, 11, 28, 11, 50, 0, TimeSpan.FromHours(8));
+        var localNoon = new DateTimeOffset(new DateTime(2026, 11, 28, 11, 50, 0, DateTimeKind.Local));
+        var day = BriefingSchedule.Day(localNoon);
+        Require(!options.Enabled && options.HasWeather && !options.DigestSources().Contains(BriefingSource.Weather)
+            && !BriefingSchedule.IsDue(options.HasWeather, BriefingSchedule.WeatherTime, null, localNoon.AddSeconds(-1))
+            && BriefingSchedule.IsDue(options.HasWeather, BriefingSchedule.WeatherTime, null, localNoon)
+            && BriefingSchedule.IsDue(options.HasWeather, BriefingSchedule.WeatherTime, null, localNoon.AddHours(1))
+            && !BriefingSchedule.IsDue((options with { City = null }).HasWeather, BriefingSchedule.WeatherTime, null, localNoon),
+            "B16 noon weather schedule was not independent or did not respect the cutoff or city selection");
+
+        BriefingState WithForecast(string fixture) => new(Cache: [Snapshot(options, BriefingSource.Weather, at,
+            BriefingClient.ParseWeather(fixture, options.City!))]);
+
+        var state = WithForecast(Weather);
+        var note = BriefingSchedule.BuildWeather(options, state, at);
+        Require(note is { Rain: true } && note.Copy.Contains("50%") && note.Copy.Contains("带伞")
+            && note.Copy.Contains("15 °C") && note.Copy.Contains("外套") && note.Copy.Contains("35 °C")
+            && note.Copy.Contains("高温") && BriefingSchedule.Build(options, state, at).Copy.Length == 0,
+            "B16 combined warning omitted a threshold case or leaked into the morning briefing");
+        var later = BriefingSchedule.BuildWeather(options, state, at.AddHours(5));
+        Require(later is { Rain: false } && later.Copy.Contains("外套") && !later.Copy.Contains("高温"),
+            "B16 a delayed popup included conditions from earlier hours");
+
+        var codeOnly = WithForecast(Weather.Replace("[9,36,24,35,22,15,8]", "[9,36,24,34,22,16,8]")
+            .Replace("[98,90,20,50,null,15,100]", "[98,90,20,null,null,15,100]")
+            .Replace("[61,61,1,3,3,2,61]", "[61,61,1,80,3,2,61]"));
+        Require(BriefingSchedule.BuildWeather(options, codeOnly, at) is { Rain: true } rainy
+            && rainy.Copy.Contains("预报有雨") && !rainy.Copy.Contains("%"), "B16 hourly rain without probabilities was missed");
+        var mild = WithForecast(Weather.Replace("[9,36,24,35,22,15,8]", "[9,36,24,34,22,16,8]")
+            .Replace("[98,90,20,50,null,15,100]", "[98,90,20,49,null,15,100]"));
+        Require(BriefingSchedule.BuildWeather(options, mild, at) is null
+            && BriefingSchedule.BuildWeather(options, state, at.AddDays(1)) is null
+            && BriefingSchedule.BuildWeather(options with { Weather = false }, state, at) is null
+            && BriefingSchedule.BuildWeather(options, WithForecast(Weather.Replace("2026-11-28", "2026-11-27")), at) is null,
+            "B16 stale, mild, mismatched-date or disabled weather produced a popup");
+
+        string path = Path.Combine(directory, "weather-state-fixture.json");
+        LocalState.Write(path, state with { WeatherFetchDay = day, WeatherDay = day });
+        var saved = LocalState.Read<BriefingState>(path)!;
+        Require(saved.WeatherFetchDay == day && saved.WeatherDay == day
+            && BriefingSchedule.BuildWeather(options, saved, at) == note
+            && !BriefingSchedule.IsDue(options.HasWeather, BriefingSchedule.WeatherTime, saved.WeatherDay, localNoon.AddHours(1))
+            && BriefingSchedule.IsDue(options.HasWeather, BriefingSchedule.WeatherTime, saved.WeatherDay, localNoon.AddDays(1)),
+            "B16 noon forecast or deduplication did not survive a restart");
+
+        var failed = state.WithResults([new(BriefingSource.Weather, options.Key(BriefingSource.Weather), null, "离线")])
+            .WithResults([new(BriefingSource.Github, options.Key(BriefingSource.Github), null, "限流")]);
+        Require(BriefingSchedule.BuildWeather(options, failed, at) is null && failed.Failure(options, BriefingSource.Weather) is not null
+            && failed.WithResults([new(BriefingSource.Weather, options.Key(BriefingSource.Weather), state.Cache!.Single())])
+                .Failure(options, BriefingSource.Github) is not null, "B16 separate fetches lost source failures or warned from failed cache");
     }
 
     private static async Task CheckTransport(BriefingOptions options, BriefingState state, DateTimeOffset now)
