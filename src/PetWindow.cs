@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -28,6 +29,7 @@ sealed class PetWindow : Window
     private readonly Dictionary<(string, string, bool), TaskAlert> sessions = [];
     private readonly Dictionary<string, Window> demoWindows = new();
     private readonly PetArt pet = new();
+    private readonly string? appearanceFile;
     private readonly DesktopRoam roam = new();
     private readonly RoamTricks roamTricks = new();
     private readonly ScaleTransform petScale = new(1, 1, 70, 73);
@@ -83,6 +85,11 @@ sealed class PetWindow : Window
     public PetWindow(bool preview = false, BriefingClient? briefingClient = null)
     {
         this.preview = preview;
+        if (!preview)
+        {
+            appearanceFile = Path.Combine(HookRegistration.AppDataDirectory, "pet-appearance.json");
+            pet.Appearance = PetAppearancePreferences.Load(appearanceFile);
+        }
         Width = 364;
         Height = 302;
         Title = "巡巡 · AI 桌宠";
@@ -145,6 +152,19 @@ sealed class PetWindow : Window
         Content = canvas;
 
         var menu = new ContextMenu();
+        var appearances = new MenuItem { Header = "切换形象" };
+        foreach (var appearance in PetAppearances.BuiltIn)
+        {
+            var choice = new MenuItem { Header = appearance.Name, Tag = appearance, IsCheckable = true };
+            choice.Click += (_, _) => { SetAppearance(appearance); choice.IsChecked = true; };
+            appearances.Items.Add(choice);
+        }
+        appearances.SubmenuOpened += (_, _) =>
+        {
+            foreach (var choice in appearances.Items.OfType<MenuItem>())
+                choice.IsChecked = choice.Tag == pet.Appearance;
+        };
+        menu.Items.Add(appearances);
         AddMenu(menu, "启动 Claude / Codex", OpenLauncher);
         AddMenu(menu, "任务收件箱", OpenInbox);
         AddMenu(menu, "每日简报", () => briefing?.Show());
@@ -273,6 +293,19 @@ sealed class PetWindow : Window
     private Forms.NotifyIcon TrayIcon(System.Drawing.Icon image)
     {
         var menu = new Forms.ContextMenuStrip();
+        var appearances = new Forms.ToolStripMenuItem("切换形象");
+        foreach (var appearance in PetAppearances.BuiltIn)
+        {
+            var choice = new Forms.ToolStripMenuItem(appearance.Name) { Tag = appearance };
+            choice.Click += (_, _) => SetAppearance(appearance);
+            appearances.DropDownItems.Add(choice);
+        }
+        appearances.DropDownOpening += (_, _) =>
+        {
+            foreach (var choice in appearances.DropDownItems.OfType<Forms.ToolStripMenuItem>())
+                choice.Checked = choice.Tag == pet.Appearance;
+        };
+        menu.Items.Add(appearances);
         menu.Items.Add("启动 Claude / Codex", null, (_, _) => OpenLauncher());
         menu.Items.Add("任务收件箱", null, (_, _) => OpenInbox());
         menu.Items.Add("每日简报", null, (_, _) => briefing?.Show());
@@ -291,6 +324,14 @@ sealed class PetWindow : Window
             ContextMenuStrip = menu,
             Visible = true
         };
+    }
+
+    internal void SetAppearance(PetAppearance appearance)
+    {
+        if (pet.Appearance == appearance) return;
+        ReleaseHighFivePointer();
+        pet.Appearance = appearance;
+        if (appearanceFile is not null) PetAppearancePreferences.Save(appearanceFile, appearance);
     }
 
     private void OpenLauncher()

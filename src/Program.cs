@@ -76,6 +76,7 @@ static class Program
                 SavePreview(window, Path.Combine(directory, "xunxun-preview.png"));
                 window.Receive(Notice.Sample("Codex CLI", Mood.Interrupted));
                 SavePlayPreview(window, Path.Combine(directory, "xunxun-play.png"));
+                CheckPetAppearance(window, directory);
                 var t3Notice = new Notice(T3Completion.Provider, "test-thread", Mood.Done, false,
                     "T3 completion test", 0, 0, 0, "https://app.t3.codes/threads/test-env/test-thread");
                 window.Receive(t3Notice);
@@ -117,7 +118,7 @@ static class Program
                 window.OpenButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Require(window.Current == stale, "A failed jump discarded the reminder");
                 File.WriteAllText(Path.Combine(directory, "self-test.txt"),
-                    "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, five-reminder layout and panel placement, briefing sources and scheduling B01–B10, noon weather notices B16, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
+                    "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, five-reminder layout and panel placement, briefing sources and scheduling B01–B10, noon weather notices B16, both pet appearances, appearance switching and settings, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
                     + (nativeCrossing ? "PASS: two physical displays crossed using replayed pointer positions. " : "")
                     + $"Desktop icon bounds read: {iconBounds.Length}. "
                     + (activated ? "PASS: native foreground." : "UNVERIFIED: Windows did not grant foreground to automated run."));
@@ -216,22 +217,56 @@ static class Program
     private static void CheckHighFivePointer()
     {
         var pet = new PetArt();
-        var rest = pet.HighFiveContact(0);
-        var lift = pet.HighFiveContact(Play.HighFive.Duration() / 2);
-        Require(rest.Y - lift.Y > 30, "The high-five paw did not lift");
-        pet.FacingLeft = true;
-        Require(Math.Abs(pet.HighFiveContact(Play.HighFive.Duration() / 2).X + lift.X - 136) < 0.01,
-            "The pointer contact did not mirror with the paw");
+        foreach (var appearance in PetAppearances.BuiltIn)
+        {
+            pet.Appearance = appearance;
+            pet.FacingLeft = false;
+            var rest = pet.HighFiveContact(0);
+            var lift = pet.HighFiveContact(Play.HighFive.Duration() / 2);
+            var pawRotation = Matrix.Identity;
+            pawRotation.Rotate(-15);
+            Require(rest == appearance.RaisedPawOrigin + pawRotation.Transform(appearance.PawPad)
+                && rest.Y - lift.Y > 30, "The paw did not start at the selected appearance's contact point or lift");
+            pet.FacingLeft = true;
+            Require(Math.Abs(pet.HighFiveContact(Play.HighFive.Duration() / 2).X + lift.X - PetArt.CanvasWidth) < 0.01,
+                "The pointer contact did not mirror with the paw");
 
-        var press = new Point(90, 62);
-        var gesture = new HighFivePointer(press, rest);
-        Require(gesture.TryFollow(press, rest, 0, out var initial) && initial == press,
-            "The pointer jumped at the start of the high five");
-        Require(gesture.TryFollow(initial, lift, 0.575, out var moved) && (moved - lift).Length < 1,
-            "The pointer did not follow the paw");
-        Require(!gesture.TryFollow(moved + new Vector(10, 0), rest, 0.7, out _)
-            && !gesture.TryFollow(moved, rest, Play.HighFive.Duration(), out _),
-            "The animation kept moving the pointer after release");
+            var press = new Point(90, 62);
+            var gesture = new HighFivePointer(press, rest);
+            Require(gesture.TryFollow(press, rest, 0, out var initial) && initial == press,
+                "The pointer jumped at the start of the high five");
+            Require(gesture.TryFollow(initial, lift, 0.575, out var moved) && (moved - lift).Length < 1,
+                "The pointer did not follow the paw");
+            Require(!gesture.TryFollow(moved + new Vector(10, 0), rest, 0.7, out _)
+                && !gesture.TryFollow(moved, rest, Play.HighFive.Duration(), out _),
+                "The animation kept moving the pointer after release");
+        }
+    }
+
+    private static void CheckPetAppearance(PetWindow window, string directory)
+    {
+        var appFile = Path.Combine(directory, $"pet-appearance-{Guid.NewGuid():N}.json");
+        var cat = PetAppearances.Find("ginger-cat");
+        Require(cat != PetAppearances.Default && PetAppearancePreferences.Load(appFile) == PetAppearances.Default,
+            "First launch did not select the default appearance");
+        PetAppearancePreferences.Save(appFile, cat);
+        Require(PetAppearancePreferences.Load(appFile) == cat, "The selected appearance was not restored");
+        File.WriteAllText(appFile, """{"Id":"unknown-appearance"}""");
+        Require(PetAppearancePreferences.Load(appFile) == PetAppearances.Default, "Unknown appearance did not fall back");
+        File.WriteAllText(appFile, "{malformed");
+        Require(PetAppearancePreferences.Load(appFile) == PetAppearances.Default, "Malformed appearance did not fall back");
+
+        var pet = ((System.Windows.Controls.Canvas)window.Surface).Children.OfType<PetArt>().Single();
+        var menu = pet.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>().Single(item => Equals(item.Header, "切换形象"));
+        var selectCat = menu.Items.OfType<System.Windows.Controls.MenuItem>().Single(item => item.Tag == cat);
+        var position = window.ScreenAnchor;
+        window.StartPlay(Play.Drink);
+        selectCat.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+        Require(pet.Appearance == cat && window.ScreenAnchor == position && window.CurrentPlay == Play.Drink,
+            "Menu selection did not switch the drawing in place while preserving the current action");
+        SavePlayPreview(window, Path.Combine(directory, "xunxun-cat.png"), includeReminderPoses: true);
+        window.SetAppearance(PetAppearances.Default);
+        Require(pet.Appearance == PetAppearances.Default, "Switching back did not restore the original appearance");
     }
 
     private static void CheckRoaming()
@@ -547,16 +582,16 @@ static class Program
         SaveBitmap(composed, width, height, path);
     }
 
-    private static void SavePlayPreview(PetWindow window, string path)
+    private static void SavePlayPreview(PetWindow window, string path, bool includeReminderPoses = false)
     {
         const int width = 1040;
-        const int height = 748;
+        int height = includeReminderPoses ? 974 : 748;
         const int columns = 5;
         var composed = new DrawingVisual();
         using (var dc = composed.RenderOpen())
         {
             dc.DrawRectangle(PetWindow.ColorBrush("#191A2C"), null, new Rect(0, 0, width, height));
-            PreviewText(dc, "和巡巡玩", 24, "#FFF4D9", 24, 16);
+            PreviewText(dc, includeReminderPoses ? "和橘猫玩" : "和巡巡玩", 24, "#FFF4D9", 24, 16);
             PreviewText(dc, "点击摸头，轻轻来回挠痒，停一会儿可以击掌", 13, "#C3BFDA", 149, 25);
             var actions = new[]
             {
@@ -574,6 +609,12 @@ static class Program
                 (Play.None, 0.0, PointerPose.None, new RoamPose(RoamTrick.Dribble, 0.125), false, "拍球运球"),
                 (Play.None, 0.0, PointerPose.None, new RoamPose(RoamTrick.Kick, 0.48), false, "踢球")
             };
+            if (includeReminderPoses)
+                actions = [.. actions,
+                    (Play.Drink, 0.9, PointerPose.None, default(RoamPose), false, "喝水"),
+                    (Play.Stretch, 0.9, PointerPose.None, default(RoamPose), false, "伸懒腰"),
+                    (Play.Newspaper, 0.9, PointerPose.None, default(RoamPose), false, "送简报"),
+                    (Play.Umbrella, 1.2, PointerPose.None, default(RoamPose), false, "撑伞")];
             for (var i = 0; i < actions.Length; i++)
             {
                 var (activity, time, pointer, performance, grabbed, label) = actions[i];
