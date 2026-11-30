@@ -9,7 +9,7 @@ namespace XunXun;
 enum PetExpression { Neutral, Happy, Asleep, Chewing, Startled, Sniffing }
 
 readonly record struct PetPose(double Stride, double Kick, double Wiggle, double TailAngle,
-    PetExpression Expression, Vector Gaze, double MouthMotion, bool Blush, bool Blink);
+    PetExpression Expression, Vector Gaze, double MouthMotion, bool Blush, bool Blink, double SleepCurl);
 
 abstract class PetAppearance(string id, string name)
 {
@@ -21,6 +21,7 @@ abstract class PetAppearance(string id, string name)
     public virtual Vector PawPad => new(1, 6);
     public abstract void DrawBody(DrawingContext dc, PetDrawing draw, PetPose pose);
     public abstract void DrawPaw(DrawingContext dc, PetDrawing draw);
+    public virtual void DrawRaisedForeleg(DrawingContext dc, PetDrawing draw, Point paw) { }
 }
 
 static class PetAppearances

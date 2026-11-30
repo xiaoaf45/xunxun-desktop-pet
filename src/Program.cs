@@ -610,7 +610,8 @@ static class Program
                 (Play.None, 0.0, PointerPose.None, new RoamPose(RoamTrick.Kick, 0.48), false, "踢球")
             };
             if (includeReminderPoses)
-                actions = [.. actions,
+                actions = [(Play.None, 0, PointerPose.None, default(RoamPose), false, "待机"), .. actions,
+                    (Play.Wake, 0.34, PointerPose.None, default(RoamPose), false, "睡醒"),
                     (Play.Drink, 0.9, PointerPose.None, default(RoamPose), false, "喝水"),
                     (Play.Stretch, 0.9, PointerPose.None, default(RoamPose), false, "伸懒腰"),
                     (Play.Newspaper, 0.9, PointerPose.None, default(RoamPose), false, "送简报"),

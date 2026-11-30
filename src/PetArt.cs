@@ -163,8 +163,14 @@ sealed class PetArt : FrameworkElement
         };
         var gaze = Activity == Play.None ? new Vector(eyeX, eyeY) : default;
         bool blink = !IsBeingDragged && Activity == Play.None && Time % 4.7 > 4.55;
+        double sleepCurl = Activity switch
+        {
+            Play.Nap => progress,
+            Play.Wake => 1 - Math.Clamp(PlayTime / 0.22, 0, 1),
+            _ => 0
+        };
         Appearance.DrawBody(dc, draw, new PetPose(stride, kick, wiggle, resting ? 1 : wag, expression,
-            gaze, mouthMotion, Activity == Play.Pat, blink));
+            gaze, mouthMotion, Activity == Play.Pat, blink, sleepCurl));
         dc.Pop();
         dc.Pop();
         dc.Pop();
@@ -174,7 +180,11 @@ sealed class PetArt : FrameworkElement
             draw.Shape(dc, "M12,66 L21,70 M10,78 L19,78 M120,53 L126,47 M122,63 L131,60",
                 null, "#FFBE91", 2.2);
         if (Activity == Play.None && PointerPose == PointerPose.Paw)
-            DrawPaw(dc, Appearance.RaisedPawOrigin.X - 1, Appearance.RaisedPawOrigin.Y - 5 + Math.Sin(Time * 7) * 3, -15);
+        {
+            var paw = Appearance.RaisedPawOrigin + new Vector(-1, -5 + Math.Sin(Time * 7) * 3);
+            Appearance.DrawRaisedForeleg(dc, draw, paw);
+            DrawPaw(dc, paw.X, paw.Y, -15);
+        }
         if (FacingLeft) dc.Pop();
     }
 
@@ -220,6 +230,7 @@ sealed class PetArt : FrameworkElement
                 break;
             case Play.HighFive:
                 var (paw, angle) = HighFivePaw(reach);
+                Appearance.DrawRaisedForeleg(dc, draw, paw);
                 DrawPaw(dc, paw.X, paw.Y, angle);
                 dc.PushOpacity(reach);
                 draw.Shape(dc, "M122,27 L125,34 L132,37 L125,40 L122,47 L119,40 L112,37 L119,34 Z", "#FFD398");
