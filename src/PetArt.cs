@@ -93,6 +93,7 @@ sealed class PetArt : FrameworkElement
     {
         Width = CanvasWidth;
         Height = 122;
+        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
         Cursor = PetCursors.Open;
     }
 
@@ -104,6 +105,13 @@ sealed class PetArt : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
+        if (Appearance is ISpritePetAppearance sprite)
+        {
+            sprite.DrawScene(dc, draw, new PetScene(Activity, Time, PlayTime, RoamPose, PointerPose,
+                FacingLeft, IsBeingDragged, WalkDistance, walkBlend));
+            return;
+        }
+
         double progress = Activity == Play.Nap
             ? Math.Clamp(PlayTime / 0.45, 0, 1)
             : Math.Clamp(PlayTime / Math.Max(Activity.Duration(), 0.01), 0, 1);
@@ -115,16 +123,6 @@ sealed class PetArt : FrameworkElement
         double wiggle = IsBeingDragged ? Math.Sin(Time * 23) : 0;
         double stride = IsBeingDragged ? 7 * wiggle : walking ? Math.Sin(Time * 10) * 4 : 0;
         double bounce = walking ? -Math.Abs(stride) : Math.Sin(Time * 3) * 1.5;
-        PetWalk? walk = Appearance.HasGroundedWalk
-            ? Activity switch
-            {
-                Play.Fetch => new PetWalk(PlayTime * 65, 1),
-                Play.None when PointerPose != PointerPose.Paw => new PetWalk(WalkDistance, walkBlend),
-                _ => null
-            }
-            : null;
-        bool feetOnGround = walk is not null && !IsBeingDragged;
-        if (feetOnGround) bounce = 0;
         var roam = Activity == Play.None && !IsBeingDragged ? RoamPose : default;
         double jump = roam.Trick == RoamTrick.Hop ? Math.Abs(Math.Sin(roam.Progress * Math.PI * 3)) : 0;
         double kick = roam.Trick == RoamTrick.Kick
@@ -145,7 +143,7 @@ sealed class PetArt : FrameworkElement
             Play.Stretch => (0.0, -reach * 9, -reach * 5, 1 + reach * 0.17),
             Play.Newspaper => (0.0, -reach * 4, reach * 5, 1),
             Play.Umbrella => (0.0, -reach * 2, 0.0, 1),
-            Play.None when PointerPose == PointerPose.Sniff && !feetOnGround =>
+            Play.None when PointerPose == PointerPose.Sniff =>
                 (eyeX * 0.6, Math.Sin(Time * 12) * 1.6, eyeX * 1.9, 1.0),
             _ => (0.0, 0.0, 0.0, 1.0)
         };
@@ -181,14 +179,8 @@ sealed class PetArt : FrameworkElement
         };
         var gaze = Activity == Play.None ? new Vector(eyeX, eyeY) : default;
         bool blink = !IsBeingDragged && Activity == Play.None && Time % 4.7 > 4.55;
-        double sleepCurl = Activity switch
-        {
-            Play.Nap => progress,
-            Play.Wake => 1 - Math.Clamp(PlayTime / 0.22, 0, 1),
-            _ => 0
-        };
-        Appearance.DrawBody(dc, draw, new PetPose(stride, kick, wiggle, resting ? 1 : wag, expression,
-            gaze, mouthMotion, Activity == Play.Pat, blink, sleepCurl, walk));
+        VectorAppearance.DrawBody(dc, draw, new PetPose(stride, kick, wiggle, resting ? 1 : wag, expression,
+            gaze, mouthMotion, Activity == Play.Pat, blink));
         dc.Pop();
         dc.Pop();
         dc.Pop();
@@ -199,8 +191,7 @@ sealed class PetArt : FrameworkElement
                 null, "#FFBE91", 2.2);
         if (Activity == Play.None && PointerPose == PointerPose.Paw)
         {
-            var paw = Appearance.RaisedPawOrigin + new Vector(-1, -5 + Math.Sin(Time * 7) * 3);
-            Appearance.DrawRaisedForeleg(dc, draw, paw);
+            var paw = VectorAppearance.RaisedPawOrigin + new Vector(-1, -5 + Math.Sin(Time * 7) * 3);
             DrawPaw(dc, paw.X, paw.Y, -15);
         }
         if (FacingLeft) dc.Pop();
@@ -248,7 +239,6 @@ sealed class PetArt : FrameworkElement
                 break;
             case Play.HighFive:
                 var (paw, angle) = HighFivePaw(reach);
-                Appearance.DrawRaisedForeleg(dc, draw, paw);
                 DrawPaw(dc, paw.X, paw.Y, angle);
                 dc.PushOpacity(reach);
                 draw.Shape(dc, "M122,27 L125,34 L132,37 L125,40 L122,47 L119,40 L112,37 L119,34 Z", "#FFD398");
@@ -337,21 +327,28 @@ sealed class PetArt : FrameworkElement
     internal Point HighFiveContact(double elapsed)
     {
         double progress = Math.Clamp(elapsed / Play.HighFive.Duration(), 0, 1);
-        var (paw, angle) = HighFivePaw(Math.Sin(progress * Math.PI));
-        var rotation = Matrix.Identity;
-        rotation.Rotate(angle);
-        var pad = paw + rotation.Transform(Appearance.PawPad);
+        var pad = Appearance is ISpritePetAppearance sprite ? sprite.HighFiveContact(progress) : VectorContact(progress);
         return FacingLeft ? new Point(CanvasWidth - pad.X, pad.Y) : pad;
     }
 
+    private VectorPetAppearance VectorAppearance => (VectorPetAppearance)Appearance;
+
+    private Point VectorContact(double progress)
+    {
+        var (paw, angle) = HighFivePaw(Math.Sin(progress * Math.PI));
+        var rotation = Matrix.Identity;
+        rotation.Rotate(angle);
+        return paw + rotation.Transform(VectorAppearance.PawPad);
+    }
+
     private (Point Center, double Angle) HighFivePaw(double reach) =>
-        (Appearance.RaisedPawOrigin + new Vector(reach * 9, -reach * 36), -15 - reach * 19);
+        (VectorAppearance.RaisedPawOrigin + new Vector(reach * 9, -reach * 36), -15 - reach * 19);
 
     private void DrawPaw(DrawingContext dc, double x, double y, double rotation)
     {
         dc.PushTransform(new TranslateTransform(x, y));
         dc.PushTransform(new RotateTransform(rotation));
-        Appearance.DrawPaw(dc, draw);
+        VectorAppearance.DrawPaw(dc, draw);
         dc.Pop();
         dc.Pop();
     }

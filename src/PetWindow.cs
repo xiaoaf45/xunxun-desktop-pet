@@ -40,6 +40,8 @@ sealed class PetWindow : Window
     private readonly TaskCard? previewCard;
     private readonly bool preview;
     private readonly Border playTray;
+    private readonly Button feedButton;
+    private readonly Button danceButton;
     private readonly Button napButton;
     private readonly DispatcherTimer animation;
     private readonly DispatcherTimer firstDemo;
@@ -139,7 +141,10 @@ sealed class PetWindow : Window
             button.Click += (_, _) => StartPlay(activity);
             playButtons.Children.Add(button);
         }
+        feedButton = (Button)playButtons.Children[0];
+        danceButton = (Button)playButtons.Children[2];
         napButton = (Button)playButtons.Children[3];
+        UpdatePlayLabels();
         playTray = new Border
         {
             Child = playButtons, Padding = new Thickness(3), CornerRadius = new CornerRadius(11),
@@ -331,7 +336,16 @@ sealed class PetWindow : Window
         if (pet.Appearance == appearance) return;
         ReleaseHighFivePointer();
         pet.Appearance = appearance;
+        UpdatePlayLabels();
         if (appearanceFile is not null) PetAppearancePreferences.Save(appearanceFile, appearance);
+    }
+
+    private void UpdatePlayLabels()
+    {
+        bool cat = pet.Appearance is CatAppearance;
+        feedButton.ToolTip = cat ? "给橘猫一颗零食" : "丢一根胡萝卜";
+        danceButton.Content = cat ? "轻跳" : "跳舞";
+        danceButton.ToolTip = cat ? "让橘猫轻快地跳几步" : "让巡巡跳支舞";
     }
 
     private void OpenLauncher()

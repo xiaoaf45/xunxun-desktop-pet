@@ -4,7 +4,7 @@ using System.Windows.Media;
 
 namespace XunXun;
 
-sealed class CourierAppearance() : PetAppearance("courier", "星际兔")
+sealed class CourierAppearance() : VectorPetAppearance("courier", "星际兔")
 {
     private const string Ink = "#282744";
     private const string Cream = "#FFF4D9";

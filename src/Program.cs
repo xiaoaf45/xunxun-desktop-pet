@@ -69,7 +69,7 @@ static class Program
                 CheckWindowLayouts();
                 await BriefingSelfTest.Check(directory);
                 CheckHighFivePointer();
-                CheckCatGait();
+                CheckCatSpriteWalk();
                 var iconBounds = await Task.Run(DesktopIcons.Read).WaitAsync(TimeSpan.FromSeconds(6));
                 Require(!ReferenceEquals(PetCursors.Open, System.Windows.Input.Cursors.Hand)
                     && !ReferenceEquals(PetCursors.Pressed, System.Windows.Input.Cursors.Hand)
@@ -119,7 +119,7 @@ static class Program
                 window.OpenButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Require(window.Current == stale, "A failed jump discarded the reminder");
                 File.WriteAllText(Path.Combine(directory, "self-test.txt"),
-                    "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, five-reminder layout and panel placement, briefing sources and scheduling B01–B10, noon weather notices B16, both pet appearances, cat footfall sequence and planted paws, appearance switching and settings, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
+                    "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, five-reminder layout and panel placement, briefing sources and scheduling B01–B10, noon weather notices B16, both pet appearances, distance-driven cat sprite cycle, appearance switching and settings, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
                     + (nativeCrossing ? "PASS: two physical displays crossed using replayed pointer positions. " : "")
                     + $"Desktop icon bounds read: {iconBounds.Length}. "
                     + (activated ? "PASS: native foreground." : "UNVERIFIED: Windows did not grant foreground to automated run."));
@@ -226,8 +226,10 @@ static class Program
             var lift = pet.HighFiveContact(Play.HighFive.Duration() / 2);
             var pawRotation = Matrix.Identity;
             pawRotation.Rotate(-15);
-            Require(rest == appearance.RaisedPawOrigin + pawRotation.Transform(appearance.PawPad)
-                && rest.Y - lift.Y > 30, "The paw did not start at the selected appearance's contact point or lift");
+            Require(rest.Y - lift.Y > 8, "The paw did not lift from the appearance's contact point");
+            if (appearance is VectorPetAppearance vector)
+                Require(rest == vector.RaisedPawOrigin + pawRotation.Transform(vector.PawPad),
+                    "The vector paw did not start at its contact point");
             pet.FacingLeft = true;
             Require(Math.Abs(pet.HighFiveContact(Play.HighFive.Duration() / 2).X + lift.X - PetArt.CanvasWidth) < 0.01,
                 "The pointer contact did not mirror with the paw");
@@ -244,24 +246,14 @@ static class Program
         }
     }
 
-    private static void CheckCatGait()
+    private static void CheckCatSpriteWalk()
     {
-        var order = new[] { CatLeg.NearHind, CatLeg.NearFore, CatLeg.FarHind, CatLeg.FarFore };
-        for (int i = 0; i < order.Length; i++)
+        double cadence = CatGait.CycleDistance / CatGait.FrameCount;
+        for (int i = 0; i < CatGait.FrameCount; i++)
         {
-            double contact = i * CatGait.CycleDistance / 4;
-            var justBefore = CatGait.Step(contact - 0.1, order[i]);
-            var first = CatGait.Step(contact + 0.1, order[i]);
-            var later = CatGait.Step(contact + 6.1, order[i]);
-            Require(justBefore.Lift > 0 && first.Lift == 0 && later.Lift == 0
-                && Math.Abs(first.Offset - later.Offset - 6) < 0.001,
-                "Cat paw did not lift, land in sequence, or stay planted as the body moved");
-        }
-        for (int sample = 0; sample < 128; sample++)
-        {
-            double distance = sample * CatGait.CycleDistance / 128;
-            Require(order.Count(leg => CatGait.Step(distance, leg).Lift == 0) >= 2,
-                "The cat walk did not retain support");
+            double distance = (i + .5) * cadence;
+            Require(CatGait.Frame(distance) == i && CatGait.Frame(distance + CatGait.CycleDistance) == i,
+                "Cat walk sprites did not advance in order and loop by distance");
         }
         var pet = new PetArt();
         pet.AdvanceWalk(5, 0.08);
@@ -645,6 +637,18 @@ static class Program
             for (var i = 0; i < actions.Length; i++)
             {
                 var (activity, time, pointer, performance, grabbed, label) = actions[i];
+                if (includeReminderPoses)
+                    (time, label) = activity switch
+                    {
+                        Play.Feed => (.95, "吃零食"),
+                        Play.Fetch => (.98, "扑球"),
+                        Play.Dance => (.44, "轻跳"),
+                        Play.Stretch => (1.42, "伸懒腰"),
+                        Play.Umbrella => (2.03, "躲到伞下"),
+                        _ when performance.Trick == RoamTrick.Dribble => (time, "拨球"),
+                        _ when performance.Trick == RoamTrick.Kick => (time, "抱球蹬腿"),
+                        _ => (time, label)
+                    };
                 double x = 20 + i % columns * 202;
                 double y = i / columns * 226;
                 dc.DrawRoundedRectangle(PetWindow.ColorBrush("#30304B"), null,

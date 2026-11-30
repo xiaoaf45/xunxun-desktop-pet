@@ -8,23 +8,31 @@ namespace XunXun;
 
 enum PetExpression { Neutral, Happy, Asleep, Chewing, Startled, Sniffing }
 
-readonly record struct PetWalk(double Distance, double Blend);
-
 readonly record struct PetPose(double Stride, double Kick, double Wiggle, double TailAngle,
-    PetExpression Expression, Vector Gaze, double MouthMotion, bool Blush, bool Blink, double SleepCurl, PetWalk? Walk);
+    PetExpression Expression, Vector Gaze, double MouthMotion, bool Blush, bool Blink);
+
+readonly record struct PetScene(Play Activity, double Time, double PlayTime, RoamPose Roam, PointerPose Pointer,
+    bool FacingLeft, bool Dragging, double WalkDistance, double WalkBlend);
 
 abstract class PetAppearance(string id, string name)
 {
     public string Id { get; } = id;
     public string Name { get; } = name;
+}
 
+abstract class VectorPetAppearance(string id, string name) : PetAppearance(id, name)
+{
     // Draw in the shared 136 × 122 space. PawPad is relative to the paw's drawing origin.
     public virtual Point RaisedPawOrigin => new(107, 84);
     public virtual Vector PawPad => new(1, 6);
-    public virtual bool HasGroundedWalk => false;
     public abstract void DrawBody(DrawingContext dc, PetDrawing draw, PetPose pose);
     public abstract void DrawPaw(DrawingContext dc, PetDrawing draw);
-    public virtual void DrawRaisedForeleg(DrawingContext dc, PetDrawing draw, Point paw) { }
+}
+
+interface ISpritePetAppearance
+{
+    void DrawScene(DrawingContext dc, PetDrawing draw, PetScene state);
+    Point HighFiveContact(double progress);
 }
 
 static class PetAppearances

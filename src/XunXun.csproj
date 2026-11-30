@@ -11,5 +11,6 @@
   <ItemGroup>
     <EmbeddedResource Include="Assets\*.cur" />
     <Resource Include="Assets\xunxun.ico" />
+    <Resource Include="Assets\cat-atlas.png" />
   </ItemGroup>
 </Project>

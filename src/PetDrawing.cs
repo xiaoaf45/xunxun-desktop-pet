@@ -41,6 +41,4 @@ sealed class PetDrawing
         string fill, string? line = null, double width = 1) =>
         dc.DrawEllipse(Paint(fill), line is null ? null : Stroke(line, width), new Point(x, y), rx, ry);
 
-    public void Line(DrawingContext dc, Point from, Point to, string color, double width) =>
-        dc.DrawLine(Stroke(color, width), from, to);
 }
