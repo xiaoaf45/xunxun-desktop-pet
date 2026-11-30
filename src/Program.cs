@@ -391,7 +391,7 @@ static class Program
             var target = new System.Drawing.Point(work.Left + 8, work.Top + 8);
             var pet = ((System.Windows.Controls.Canvas)window.Surface).Children.OfType<PetArt>().Single();
             var scale = (ScaleTransform)pet.RenderTransform;
-            scale.ScaleX = scale.ScaleY = 0.55;
+            window.ResizePet(.55, 1);
             double time = 0;
             var location = (window.Left, window.Top);
             foreach (var activity in Enum.GetValues<Play>().Where(activity => activity != Play.None))
@@ -478,7 +478,18 @@ static class Program
         Require(pet.Appearance == cat && window.ScreenAnchor == position && window.CurrentPlay == Play.Drink,
             "Menu selection did not switch the drawing in place while preserving the current action");
         SavePlayPreview(window, Path.Combine(directory, "xunxun-cat.png"), includeReminderPoses: true);
+        var scale = (ScaleTransform)pet.RenderTransform;
+        window.ResizePet(1, 1);
+        Require(scale.ScaleX == .70 && scale.ScaleY == .70, "The cat exceeded its normal desktop size");
+        var paw = pet.HighFiveContact(.5);
+        Require((pet.PointFromScreen(pet.PointToScreen(paw)) - paw).Length < 1.5,
+            "The scaled paw lost its screen contact point");
+        window.ResizePet(DesktopRoam.CompactScale, 1);
+        Require(scale.ScaleX == .35 && scale.ScaleY == .35, "The compact cat lost its size ratio");
         window.SetAppearance(PetAppearances.Default);
+        Require(scale.ScaleX == DesktopRoam.CompactScale, "Switching skins lost the current terrain scale");
+        window.ResizePet(1, 1);
+        Require(scale.ScaleX == 1 && scale.ScaleY == 1, "The rabbit inherited the cat's size");
         Require(pet.Appearance == PetAppearances.Default, "Switching back did not restore the original appearance");
     }
 

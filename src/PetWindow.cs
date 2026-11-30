@@ -35,6 +35,7 @@ sealed class PetWindow : Window
     private readonly CatPointer catPointer = new();
     private readonly RoamTricks roamTricks = new();
     private readonly ScaleTransform petScale = new(1, 1, 70, 73);
+    private double terrainScale = 1;
     private const double AnchorX = 288;
     private const double AnchorY = 219;
     internal const int NoticeDurationSeconds = 10;
@@ -159,7 +160,7 @@ sealed class PetWindow : Window
             BorderThickness = new Thickness(1), Visibility = preview ? Visibility.Collapsed : Visibility.Visible
         };
         Canvas.SetLeft(playTray, 218);
-        Canvas.SetTop(playTray, 263);
+        ApplyPetScale();
         canvas.Children.Add(playTray);
         Content = canvas;
 
@@ -338,6 +339,7 @@ sealed class PetWindow : Window
         if (pet.Appearance == appearance) return;
         ReleaseHighFivePointer();
         pet.Appearance = appearance;
+        ApplyPetScale();
         catPace.Stop();
         catPointer.Reset();
         UpdatePlayLabels();
@@ -661,14 +663,14 @@ sealed class PetWindow : Window
         if (cat)
         {
             bool facingLeft = pet.FacingLeft;
-            movement = catPace.Step(movement, frame, petScale.ScaleX, ref facingLeft);
+            movement = catPace.Step(movement, frame, terrainScale, ref facingLeft);
             pet.FacingLeft = facingLeft;
         }
         bool moving = movement.LengthSquared >= (cat ? .000001 : .01);
         if (!cat || moving)
             ResizePet(DesktopRoam.ScaleFor(position, position + movement, icons), frame);
         if (!moving) return pointerDistance;
-        if (chasingFast && frame > 0 && movement.Length / petScale.ScaleX >= 68 * frame)
+        if (chasingFast && frame > 0 && movement.Length / terrainScale >= 68 * frame)
         {
             runTravel += movement.Length / petScale.ScaleX;
             pet.RunPhase = runTravel / RunStride;
@@ -680,11 +682,17 @@ sealed class PetWindow : Window
         return pointerDistance;
     }
 
-    private void ResizePet(double target, double frame)
+    internal void ResizePet(double target, double frame)
     {
-        double change = target - petScale.ScaleX;
+        double change = target - terrainScale;
         if (Math.Abs(change) < 0.001) return;
-        double scale = petScale.ScaleX + Math.Clamp(change, -3.5 * frame, 2.2 * frame);
+        terrainScale += Math.Clamp(change, -3.5 * frame, 2.2 * frame);
+        ApplyPetScale();
+    }
+
+    private void ApplyPetScale()
+    {
+        double scale = terrainScale * (pet.Appearance is CatAppearance ? .70 : 1);
         petScale.ScaleX = petScale.ScaleY = scale;
         Canvas.SetTop(playTray, 263 - (1 - scale) * 39);
     }
