@@ -272,6 +272,14 @@ static class Program
             frame.CopyPixels(new Int32Rect((int)(2 * pad.X), (int)(2 * pad.Y), 1, 1), pixel, 4, 0);
             Require(pixel[3] > 127, "The high-five target left the rendered paw");
         }
+        var attention = new CatAttention();
+        var glance = attention.Step(new Vector(150, -130), true, 1, .033);
+        Require(glance.Eyes.X > glance.Head.X && glance.Eyes.Y < glance.Head.Y,
+            "The eyes did not acquire the cursor before the head");
+        Require(attention.Step(default, false, 2.32, .033).Lid == 1 &&
+            attention.Step(default, false, 2.38, .033).Lid == 2 &&
+            attention.Step(default, false, 2.46, .033).Lid == 1 &&
+            attention.Step(default, false, 2.55, .033).Lid == 0, "Blink order changed");
         var pet = new PetArt();
         pet.AdvanceWalk(new Vector(3, 4));
         pet.AdvanceWalk(default);
@@ -291,11 +299,19 @@ static class Program
             for (int i = 0; i < count; i++)
             {
                 double phase = i / (double)count;
-                for (int row = 0; row < 3; row++)
+                for (int row = 0; row < 6; row++)
                 {
                     var s = new PetScene(row == 2 ? Play.Pat : Play.None, phase,
                         phase * Play.Pat.Duration(), row == 1 ? new RoamPose(RoamTrick.Kick, phase) : default,
                         PointerPose.None, false, false, row == 0, phase * TabbyMotion.Assets.Value.Stride, 1, 1);
+                    if (row == 3)
+                    {
+                        var aim = new Vector(.96 * Math.Sin(phase * Math.Tau), .95 * Math.Cos(phase * Math.Tau));
+                        s = s with { Walking = true, WalkDistance = phase * TabbyMotion.Assets.Value.Stride,
+                            Look = new CatLook(aim, aim, i == 13 ? 2 : i is 12 or 14 ? 1 : 0) };
+                    }
+                    if (row == 4) s = s with { Dragging = true, PlayTime = phase / 1.65 };
+                    if (row == 5) s = s with { Roam = new(RoamTrick.Hop, phase), BoundPhase = phase };
                     dc.PushTransform(new TranslateTransform(i % 8 * width, (row * 4 + i / 8) * height));
                     dc.PushTransform(new ScaleTransform(2, 2));
                     cat.DrawScene(dc, draw, s);
@@ -304,7 +320,7 @@ static class Program
                 }
             }
         }
-        var image = new RenderTargetBitmap(8 * width, 12 * height, 96, 96, PixelFormats.Pbgra32);
+        var image = new RenderTargetBitmap(8 * width, 24 * height, 96, 96, PixelFormats.Pbgra32);
         image.Render(visual);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(image));
@@ -379,9 +395,16 @@ static class Program
             {
                 window.StartPlay(activity);
                 for (int tick = 0; tick < 4; tick++)
+                {
+                    pet.PlayTime = (tick + 1) * .03;
                     window.AdvanceMotion(target, time += 0.03, 0.03);
-                Require((window.Left, window.Top) == location && scale.ScaleX == 0.55,
-                    $"{activity} moved or resized the cat window");
+                }
+                if (activity == Play.Dance)
+                    Require((window.Left, window.Top) != location && pet.BoundPhase > 0,
+                        "The requested bound did not advance on the desktop");
+                else Require((window.Left, window.Top) == location,
+                    $"{activity} moved the cat window");
+                location = (window.Left, window.Top);
             }
 
             window.StartPlay(Play.None);
@@ -394,10 +417,30 @@ static class Program
                 double size = scale.ScaleX;
                 window.AdvanceMotion(target, start, 0.03);
                 window.AdvanceMotion(target, start + 0.3, 0.03);
-                Require(pet.RoamPose.Trick == trick && (window.Left, window.Top) == location && scale.ScaleX == size,
-                    $"{trick} did not play in place");
+                Require(pet.RoamPose.Trick == trick, $"Missing {trick}");
+                if (trick == RoamTrick.Hop)
+                    Require((window.Left, window.Top) != location && pet.BoundPhase > 0, "Bound ran in place");
+                else Require((window.Left, window.Top) == location && scale.ScaleX == size, $"{trick} drifted");
                 window.AdvanceMotion(target, finish, 0.03);
             }
+            // Replay cursor movement through the desktop conversion and tracker.
+            // These positions are inputs to the window, not system cursor warps.
+            foreach (int side in new[] { -1, 1 })
+            {
+                for (int tick = 0; tick < 20; tick++)
+                {
+                    var pixel = pet.PointToScreen(new Point(70 + side * (84 + tick), 73 - side * 58));
+                    window.AdvanceMotion(new System.Drawing.Point((int)pixel.X, (int)pixel.Y),
+                        35 + (side + 1) + tick / 30d, 1 / 30d);
+                }
+                Require(pet.CatLook.Head.X * side > .35 && pet.CatLook.Eyes.X * side > .35
+                    && pet.CatLook.Head.Y * side < -.15, "The face failed to follow the desktop cursor");
+            }
+            Require(pet.CaptureMouse(), "Could not capture the pet for a pickup");
+            window.UpdatePickup(time + 1, true, default);
+            Require(pet.IsBeingDragged, "Holding the captured cat failed to start its struggle");
+            pet.ReleaseMouseCapture();
+            Require(!pet.IsBeingDragged, "The cat kept struggling after release");
         }
         finally { window.Close(); }
     }

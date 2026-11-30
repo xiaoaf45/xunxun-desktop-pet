@@ -89,6 +89,8 @@ sealed class PetArt : FrameworkElement
     private double horizontalTravel = 1;
     private double walkRun;
     private double lastWalkAt;
+    internal CatLook CatLook { get; set; }
+    internal double BoundPhase { get; set; } = -1;
     public Vector LookAt { get; set; }
     public PointerPose PointerPose { get; set; }
 
@@ -118,7 +120,7 @@ sealed class PetArt : FrameworkElement
         {
             double weight = Math.Min(walkRun / 7, 1) * Math.Clamp(1 - (Time - lastWalkAt) / .17, 0, 1);
             sprite.DrawScene(dc, draw, new PetScene(Activity, Time, PlayTime, RoamPose, PointerPose,
-                FacingLeft, IsBeingDragged, spriteWalking, WalkDistance, horizontalTravel, weight));
+                FacingLeft, IsBeingDragged, spriteWalking, WalkDistance, horizontalTravel, weight, CatLook, BoundPhase));
             return;
         }
 

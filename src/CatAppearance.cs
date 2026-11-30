@@ -17,15 +17,14 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
 
     private readonly record struct Pose(string Clip, double Phase = 0, bool Loop = false, double Lift = 0);
 
-    private static Pose Jump(double phase, double height)
+    private static Pose Bound(PetScene state)
     {
-        double air = Math.Clamp((phase - .15) / .70, 0, 1);
-        return new("Hop", phase, Lift: -height * 4 * air * (1 - air));
+        return state.BoundPhase < 0 ? new("Stand") : new("Hop", state.BoundPhase, true);
     }
 
     private static Pose SelectPose(PetScene s)
     {
-        if (s.Dragging) return new("Drag", s.Time * 2.3, true, -4);
+        if (s.Dragging) return new("Drag", s.PlayTime * 1.65, true, -4);
         double p = Math.Clamp(s.PlayTime / s.Activity.Duration(), 0, 1);
         double envelope = Ease(p / .24) * Ease((1 - p) / .22);
         switch (s.Activity)
@@ -33,7 +32,7 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
             case Play.Pat: return new("Pet", p);
             case Play.Rub: return new("Pet", p < .5 ? p * 1.82 : .91 - (p - .5) * 1.82);
             case Play.Fetch: return new("Fetch", p);
-            case Play.Dance: return Jump(p * 3 % 1, 13);
+            case Play.Dance: return Bound(s);
             case Play.Nap: return new("Rest", Ease(s.PlayTime / .65));
             case Play.Wake: return p < .5 ? new("Rest", 1 - Ease(p * 2)) : new("Stretch", (p - .5) * 2);
             case Play.Stretch: return new("Stretch", p);
@@ -45,7 +44,7 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
         }
         switch (s.Roam.Trick)
         {
-            case RoamTrick.Hop: return Jump(s.Roam.Progress * 2 % 1, 11);
+            case RoamTrick.Hop: return Bound(s);
             case RoamTrick.Dribble: return new("Bat", s.Roam.Progress * 2 % 1);
             case RoamTrick.Kick: return new("Kick", s.Roam.Progress);
         }
@@ -68,6 +67,28 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
             dc.PushTransform(new ScaleTransform(1, 1 + .005 * Math.Sin(state.Time * 2.6), 67, 108));
         dc.DrawImage(TabbyMotion.Assets.Value.Frame(pose.Clip, pose.Phase, pose.Loop),
             new Rect(0, pose.Lift, PetArt.CanvasWidth, 122));
+        if (pose.Clip is "Stand" or "Walk" or "ShortWalk" or "Paw" or "Sniff")
+        {
+            double mirror = state.FacingLeft ? -1 : 1;
+            var aim = state.Look.Head;
+            int yaw = (int)Math.Round(3 * aim.X * mirror) + 3;
+            int pitch = (int)Math.Round(aim.Y) + 1;
+            // Make the faster eye response visible during acquisition, then maintain fixation.
+            var iris = state.Look.Eyes - .48 * aim;
+            int eye = 0;
+            if (Math.Max(Math.Abs(iris.X), Math.Abs(iris.Y)) > .18)
+                eye = Math.Abs(iris.X) > Math.Abs(iris.Y) ? (iris.X * mirror < 0 ? 1 : 2) : (iris.Y < 0 ? 3 : 4);
+            if (state.Look.Lid != 0) eye = 4 + state.Look.Lid;
+            int index = (pitch * 7 + yaw) * 7 + eye;
+            double nod = pose.Clip switch
+            {
+                "Sniff" => 3 * pose.Phase,
+                "Paw" => 1.4 * pose.Phase,
+                "Walk" or "ShortWalk" => .58 - .38 * Math.Sin(pose.Phase * Math.Tau * 2),
+                _ => 0
+            };
+            dc.DrawImage(TabbyMotion.Assets.Value.Frame("Look", index / 146d), new Rect(0, nod, 136, 122));
+        }
         if (breathing) dc.Pop();
         if (!state.Dragging) DrawProp(dc, draw, state);
         DrawReaction(dc, draw, state);

@@ -69,8 +69,9 @@ def rotated(points, pivot, angle):
     )
 
 
-def pose_body(targets, bob, tail):
-    body = rest + up * bob
+def pose_body(targets, bob, tail, lean, hang):
+    pivot = np.array((0.0, 0.0, 1.38))
+    body = rotated(rest, pivot, lean) + up * bob
     result = body.copy()
     for i, ((step, lift), foot) in enumerate(zip(targets, feet)):
         bend = -1 if i % 2 else 1
@@ -78,7 +79,7 @@ def pose_body(targets, bob, tail):
         knee = (hip + foot) / 2 + forward * (0.235 * bend)
         # Solve both segments in the leg's bend plane; preserve lengths on swing and contact.
         ankle = foot + forward * step + up * lift
-        H = hip + up * bob
+        H = rotated(hip[None, :], pivot, lean)[0] + up * bob
         delta = ankle - H
         df, dh = delta @ forward, delta[2]
         span = math.hypot(df, dh)
@@ -101,6 +102,8 @@ def pose_body(targets, bob, tail):
         result += (limb - body) * (weights[:, i] * legmask)[:, None]
     result[:, 1] += tailweight * tail
     result[:, 0] += tailweight * 0.32 * tail
+    if hang:
+        result = rotated(result, np.array(neck), hang)
     skin.data.vertices.foreach_set("co", (result - origin).astype("f").ravel())
     skin.data.update()
 
@@ -230,10 +233,11 @@ clips = {
     "Sniff": 8,
     "Rest": 12,
     "Stretch": 12,
-    "Hop": 12,
-    "Drag": 12,
+    "Hop": 32,
+    "Drag": 24,
     "Fetch": 20,
     "ShortWalk": 24,
+    "Look": 147,
 }
 meta = {}
 anchors = []
@@ -242,12 +246,23 @@ for name, count in clips.items():
     selected = sys.argv[sys.argv.index("--") + 2 :]
     if selected and name not in selected:
         continue
+    camera.data.ortho_scale = 5.98 if name == "Drag" else 5.65
+    if name == "Look":
+        sys.path.insert(0, str(Path(__file__).parent))
+        from faces import bake_faces
+
+        head.location = neck
+        for obj in head.children:
+            obj.hide_render = False
+        bake_faces(scene, head, skin, closed, eye_parts, out)
+        continue
     for j in range(count):
-        loop = name in ("Walk", "ShortWalk", "Drag")
+        loop = name in ("Walk", "ShortWalk", "Drag", "Hop")
         p = j / (count if loop else max(1, count - 1))
         wave = math.sin(p * math.tau)
         steps = np.zeros((4, 2))
         bob = pitch = roll = shift = 0.0
+        lean = hang = yaw = 0.0
         tail = 0.07 * wave
         close = False
         hand_on = name == "Pet"
@@ -341,22 +356,80 @@ for name, count in clips.items():
             pitch = -0.24 * a
             close = a > 0.7
         elif name == "Hop":
-            a = math.sin(math.pi * p)
-            steps[:, 1] = [0.16 * a, 0.29 * a, 0.20 * a, 0.25 * a]
-            bob = -0.08 * a
-            pitch = 0.07 * wave
+            # Separate hind push-off and forefoot landing contact intervals.
+            stride = 2.35
+            for i in range(4):
+                fore = i % 2
+                touchdown = (0.61 if fore else 0.02) + (0.035 if i >= 2 else 0)
+                support = 0.26 if fore else 0.27
+                t = (p - touchdown) % 1
+                bias = 0.17 if fore else -0.11
+                first = bias + stride * support / 2
+                last = first - stride * support
+                if t < support:
+                    steps[i, 0] = first - stride * t
+                else:
+                    # Fold under the chest, reach with the forefeet; the hocks
+                    # trail the takeoff before gathering underneath the hips.
+                    swing = (t - support) / (1 - support)
+                    points = (
+                        [
+                            (last, 0),
+                            (-0.34, 0.32),
+                            (-0.08, 0.58),
+                            (0.51, 0.36),
+                            (first, 0),
+                        ]
+                        if fore
+                        else [
+                            (last, 0),
+                            (-0.67, 0.20),
+                            (-0.24, 0.66),
+                            (0.43, 0.45),
+                            (first, 0),
+                        ]
+                    )
+                    segment = min(int(swing * 4), 3)
+                    blend = ease(0, 1, swing * 4 - segment)
+                    steps[i] = (
+                        np.array(points[segment]) * (1 - blend)
+                        + np.array(points[segment + 1]) * blend
+                    )
+            yaw = -0.53 + 0.05 * wave
+            bob = (
+                -0.29 * bell(p, 0.12, 0.105)
+                + 0.31 * bell(p, 0.46, 0.14)
+                - 0.22 * bell(p, 0.77, 0.105)
+            )
+            lean = 0.16 * bell(p, 0.28, 0.13) - 0.14 * bell(p, 0.61, 0.12)
+            pitch = -0.11 * bell(p, 0.59, 0.13)
+            tail = 0.26 * math.sin(p * math.tau - 0.65)
         elif name == "Drag":
-            steps[:, 0] = [0.21 * wave, -0.27 * wave, -0.22 * wave, 0.25 * wave]
-            steps[:, 1] = 0.12 + 0.10 * np.sin(p * math.tau + np.arange(4) * 1.9)
-            roll = 0.07 * wave
-            tail = 0.23 * wave
-        pose_body(steps, bob, tail)
-        head.location = neck + Vector((shift, 0, bob))
-        head.rotation_euler = (pitch, roll, 0)
+            hang = 0.58 + 0.075 * wave
+            for i in range(4):
+                angle = p * math.tau + i * 2.15
+                steps[i] = [
+                    (0.39 if i % 2 else 0.48) * math.sin(angle),
+                    0.15 + 0.20 * (1 + math.cos(angle)),
+                ]
+            bob = 0.20
+            yaw = 0.22 * wave
+            roll = 0.12 * math.cos(p * math.tau)
+            pitch = 0.11
+            tail = 0.41 * math.sin(p * math.tau - 0.8)
+        pose_body(steps, bob, tail, lean, hang)
+        tilted_neck = rotated(
+            np.array(neck)[None, :], np.array((0.0, 0.0, 1.38)), lean
+        )[0]
+        head.location = Vector(tilted_neck) + Vector((shift, 0, bob))
+        head.rotation_euler = (pitch, roll, yaw)
+        body_only = name in ("Stand", "Walk", "ShortWalk", "Paw", "Sniff")
+        for obj in head.children:
+            obj.hide_render = body_only
         for o in closed:
-            o.hide_render = not close
+            o.hide_render = body_only or not close
         for o in eye_parts:
-            o.hide_render = close
+            o.hide_render = body_only or close
         for o in hand.children:
             o.hide_render = not hand_on
         for o in ball.children:
