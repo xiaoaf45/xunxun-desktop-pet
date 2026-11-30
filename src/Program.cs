@@ -70,6 +70,7 @@ static class Program
                 await BriefingSelfTest.Check(directory);
                 CheckHighFivePointer();
                 CheckCatSpriteWalk();
+                CheckCatActionAnchor();
                 var iconBounds = await Task.Run(DesktopIcons.Read).WaitAsync(TimeSpan.FromSeconds(6));
                 Require(!ReferenceEquals(PetCursors.Open, System.Windows.Input.Cursors.Hand)
                     && !ReferenceEquals(PetCursors.Pressed, System.Windows.Input.Cursors.Hand)
@@ -119,7 +120,7 @@ static class Program
                 window.OpenButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Require(window.Current == stale, "A failed jump discarded the reminder");
                 File.WriteAllText(Path.Combine(directory, "self-test.txt"),
-                    "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, five-reminder layout and panel placement, briefing sources and scheduling B01–B10, noon weather notices B16, both pet appearances, distance-driven cat sprite cycle, appearance switching and settings, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
+                    "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, five-reminder layout and panel placement, briefing sources and scheduling B01–B10, noon weather notices B16, both pet appearances, calibrated cat walk contacts and in-place actions, appearance switching and settings, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
                     + (nativeCrossing ? "PASS: two physical displays crossed using replayed pointer positions. " : "")
                     + $"Desktop icon bounds read: {iconBounds.Length}. "
                     + (activated ? "PASS: native foreground." : "UNVERIFIED: Windows did not grant foreground to automated run."));
@@ -226,7 +227,7 @@ static class Program
             var lift = pet.HighFiveContact(Play.HighFive.Duration() / 2);
             var pawRotation = Matrix.Identity;
             pawRotation.Rotate(-15);
-            Require(rest.Y - lift.Y > 8, "The paw did not lift from the appearance's contact point");
+            Require(rest.Y - lift.Y > 3, "The paw did not lift from the appearance's contact point");
             if (appearance is VectorPetAppearance vector)
                 Require(rest == vector.RaisedPawOrigin + pawRotation.Transform(vector.PawPad),
                     "The vector paw did not start at its contact point");
@@ -248,17 +249,68 @@ static class Program
 
     private static void CheckCatSpriteWalk()
     {
-        double cadence = CatGait.CycleDistance / CatGait.FrameCount;
+        double cadence = CatGait.StepDistance;
         for (int i = 0; i < CatGait.FrameCount; i++)
         {
+            double start = i * cadence;
             double distance = (i + .5) * cadence;
-            Require(CatGait.Frame(distance) == i && CatGait.Frame(distance + CatGait.CycleDistance) == i,
+            var sample = CatGait.At(distance);
+            Require(sample.Index == i && CatGait.At(distance + CatGait.CycleDistance).Index == i,
                 "Cat walk sprites did not advance in order and loop by distance");
+            var (current, next) = CatGait.Contact[i];
+            double anchor = start + current + CatGait.At(start).FootShift(1);
+            Require(Math.Abs(anchor - (distance + current + sample.FootShift(1))) < 0.001
+                && Math.Abs(anchor - (start + cadence + next + CatGait.At(start + cadence).FootShift(1))) < 0.001,
+                "A planted cat paw slid between or across walk cels");
         }
         var pet = new PetArt();
-        pet.AdvanceWalk(5, 0.08);
-        pet.AdvanceWalk(0, 0.1);
+        pet.AdvanceWalk(new Vector(3, 4));
+        pet.AdvanceWalk(default);
         Require(pet.WalkDistance == 5, "Idle time advanced the cat gait");
+    }
+
+    private static void CheckCatActionAnchor()
+    {
+        var window = new PetWindow(preview: true);
+        window.SetAppearance(PetAppearances.Find("ginger-cat"));
+        window.Show();
+        try
+        {
+            var work = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
+            var cursor = System.Windows.Forms.Cursor.Position;
+            int x = cursor.X < work.Left + work.Width / 2 ? work.Right - work.Width / 4 : work.Left + work.Width / 4;
+            window.PlaceAnchor(new Point(x, work.Top + work.Height / 2), 0);
+            var target = new System.Drawing.Point(work.Left + 8, work.Top + 8);
+            var pet = ((System.Windows.Controls.Canvas)window.Surface).Children.OfType<PetArt>().Single();
+            var scale = (ScaleTransform)pet.RenderTransform;
+            scale.ScaleX = scale.ScaleY = 0.55;
+            double time = 0;
+            var location = (window.Left, window.Top);
+            foreach (var activity in Enum.GetValues<Play>().Where(activity => activity != Play.None))
+            {
+                window.StartPlay(activity);
+                for (int tick = 0; tick < 4; tick++)
+                    window.AdvanceMotion(target, time += 0.03, 0.03);
+                Require((window.Left, window.Top) == location && scale.ScaleX == 0.55,
+                    $"{activity} moved or resized the cat window");
+            }
+
+            window.StartPlay(Play.None);
+            foreach (var (trick, start, finish) in new[]
+            {
+                (RoamTrick.Hop, 4.0, 5.6), (RoamTrick.Dribble, 14.0, 16.6), (RoamTrick.Kick, 25.0, 26.8)
+            })
+            {
+                location = (window.Left, window.Top);
+                double size = scale.ScaleX;
+                window.AdvanceMotion(target, start, 0.03);
+                window.AdvanceMotion(target, start + 0.3, 0.03);
+                Require(pet.RoamPose.Trick == trick && (window.Left, window.Top) == location && scale.ScaleX == size,
+                    $"{trick} did not play in place");
+                window.AdvanceMotion(target, finish, 0.03);
+            }
+        }
+        finally { window.Close(); }
     }
 
     private static void CheckPetAppearance(PetWindow window, string directory)

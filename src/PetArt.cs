@@ -85,7 +85,8 @@ sealed class PetArt : FrameworkElement
     public bool FacingLeft { get; set; }
     public bool Walking { get; set; }
     internal double WalkDistance { get; private set; }
-    private double walkBlend;
+    private bool spriteWalking;
+    private double horizontalTravel = 1;
     public Vector LookAt { get; set; }
     public PointerPose PointerPose { get; set; }
 
@@ -97,10 +98,13 @@ sealed class PetArt : FrameworkElement
         Cursor = PetCursors.Open;
     }
 
-    internal void AdvanceWalk(double distance, double frame)
+    internal void AdvanceWalk(Vector movement)
     {
+        double distance = movement.Length;
+        spriteWalking = distance > 0;
+        if (!spriteWalking) return;
         WalkDistance += distance;
-        walkBlend = Math.Clamp(walkBlend + (distance > 0 ? 1 : -1) * frame * 8, 0, 1);
+        horizontalTravel = Math.Abs(movement.X) / distance;
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -108,7 +112,7 @@ sealed class PetArt : FrameworkElement
         if (Appearance is ISpritePetAppearance sprite)
         {
             sprite.DrawScene(dc, draw, new PetScene(Activity, Time, PlayTime, RoamPose, PointerPose,
-                FacingLeft, IsBeingDragged, WalkDistance, walkBlend));
+                FacingLeft, IsBeingDragged, spriteWalking, WalkDistance, horizontalTravel));
             return;
         }
 

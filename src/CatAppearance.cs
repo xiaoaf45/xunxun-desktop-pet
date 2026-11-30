@@ -27,8 +27,11 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
     }
 
     private static readonly Lazy<BitmapSource[]> Atlas = new(LoadAtlas);
-    private static readonly Point PawDown = new(98, 68);
-    private static readonly Point PawUp = new(98, 58);
+    private const double LegTop = 76;
+    private static readonly Point PawDown = new(99, 69);
+    private static readonly Point PawUp = new(98, 64);
+    private static readonly RectangleGeometry WalkTop = Clip(new Rect(-12, 0, 160, LegTop));
+    private static readonly RectangleGeometry WalkLegs = Clip(new Rect(-12, LegTop, 160, 122 - LegTop));
     private static readonly Cue[] HighFive = [new(0, Cel.PawOffer), new(.22, Cel.PawOffer), new(.37, Cel.Paw),
         new(.72, Cel.Paw), new(.93, Cel.PawOffer), new(1, Cel.PawOffer)];
     private static readonly Cue[] Jump = [new(0, Cel.Stand), new(.16, Cel.Gather), new(.23, Cel.Jump),
@@ -76,8 +79,8 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
         if (state.Activity == Play.Fetch && sample.Amount(Cel.Jump) > 0)
         {
             dc.PushOpacity(sample.Amount(Cel.Jump));
-            draw.Oval(dc, 113, 101, 5.6, 5.6, "#9292C7", "#655D96", 1);
-            draw.Oval(dc, 111, 99, 1.55, 1.25, "#D6D2F0");
+            draw.Oval(dc, 113, 101, 6.2, 6.2, "#9650AF", "#653483", 1);
+            draw.Oval(dc, 111, 99, 1.7, 1.35, "#DDA7E8");
             dc.Pop();
         }
 
@@ -89,12 +92,16 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
             + sample.Amount(Cel.Drink) * Math.Sin(state.PlayTime * 11) * .006;
         if (breath != 0) dc.PushTransform(new ScaleTransform(1, 1 + breath, 68, 107));
 
-        // Draw one opaque pose at a time so differently placed limbs never double up.
-        DrawCel(dc, sample.Visible);
+        var cel = sample.Visible;
+        if (cel is >= Cel.Walk0 and <= Cel.Walk7)
+            DrawWalk(dc, cel, CatGait.At(state.WalkDistance), state.HorizontalTravel);
+        else
+            DrawCel(dc, cel);
 
         if (breath != 0) dc.Pop();
         if (tilt != 0) dc.Pop();
         dc.Pop();
+        DrawReaction(dc, draw, state);
         if (state.FacingLeft) dc.Pop();
     }
 
@@ -133,9 +140,9 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
                 return (At(Kick, state.Roam.Progress), 0, 0);
         }
 
-        if (state.WalkBlend > .35)
+        if (state.Walking)
         {
-            int index = CatGait.Frame(state.WalkDistance);
+            int index = CatGait.At(state.WalkDistance).Index;
             return (new((Cel)((int)Cel.Walk0 + index)), 0, 0);
         }
         return (new(state.Pointer switch
@@ -180,8 +187,75 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
         return new(cues[^1].Cel);
     }
 
-    private static void DrawCel(DrawingContext dc, Cel cel) =>
-        dc.DrawImage(Atlas.Value[(int)cel], new Rect(0, 0, PetArt.CanvasWidth, 122));
+    private static void DrawWalk(DrawingContext dc, Cel cel, CatStepFrame step, double horizontalTravel)
+    {
+        double shear = step.FootShift(horizontalTravel) / (CatGait.GroundY - LegTop);
+        if (Math.Abs(shear) < 0.0001)
+        {
+            DrawCel(dc, cel);
+            return;
+        }
+
+        // Keep the torso traveling with the window. The lower pose flexes around its planted paw.
+        dc.PushClip(WalkTop);
+        DrawCel(dc, cel);
+        dc.Pop();
+        dc.PushClip(WalkLegs);
+        dc.PushTransform(new MatrixTransform(new Matrix(1, 0, shear, 1, -LegTop * shear, 0)));
+        DrawCel(dc, cel);
+        dc.Pop();
+        dc.Pop();
+    }
+
+    private static RectangleGeometry Clip(Rect bounds)
+    {
+        var clip = new RectangleGeometry(bounds);
+        clip.Freeze();
+        return clip;
+    }
+
+    private static void DrawReaction(DrawingContext dc, PetDrawing draw, PetScene state)
+    {
+        if (state.Dragging)
+        {
+            double drop = Math.Sin(state.Time * 11) * 2;
+            dc.PushTransform(new TranslateTransform(108, 27 + drop));
+            draw.Shape(dc, "M0,-6 Q7,1 5,6 Q1,10 -3,6 Q-6,3 0,-6 Z", "#8FE5F4", "#4B89B8", 1.25);
+            draw.Oval(dc, -.8, 2, 1.25, 2, "#E4FAFF");
+            dc.Pop();
+            draw.Shape(dc, "M22,26 L16,20 M19,35 L12,34", null, "#FFD18A", 1.8);
+            return;
+        }
+        if (state.Activity is not (Play.Pat or Play.Rub)) return;
+        Heart(dc, draw, 29, state.PlayTime - .10, .92);
+        Heart(dc, draw, 108, state.PlayTime - .30, .72);
+        if (state.Activity == Play.Rub)
+            Heart(dc, draw, 35, state.PlayTime - .63, .67);
+    }
+
+    private static void Heart(DrawingContext dc, PetDrawing draw, double x, double elapsed, double size)
+    {
+        double p = elapsed / .65;
+        if (p is <= 0 or >= 1) return;
+        dc.PushTransform(new TranslateTransform(x, 34 - p * 25));
+        dc.PushTransform(new ScaleTransform(size, size));
+        dc.PushOpacity(Math.Min(1, Math.Sin(p * Math.PI) * 1.8));
+        draw.Shape(dc, "M0,8 C-13,-1 -6,-8 0,-4 C6,-8 13,-1 0,8 Z", "#FF8FAB", "#B74874", 1);
+        dc.Pop();
+        dc.Pop();
+        dc.Pop();
+    }
+
+    private static void DrawCel(DrawingContext dc, Cel cel)
+    {
+        double x = cel switch
+        {
+            Cel.UmbrellaLook => 6.3,
+            Cel.UmbrellaRest => -10,
+            _ => 0
+        };
+        dc.DrawImage(Atlas.Value[(int)cel], new Rect(x, 0, PetArt.CanvasWidth, 122));
+    }
 
     private static BitmapSource[] LoadAtlas()
     {

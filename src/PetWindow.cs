@@ -518,7 +518,7 @@ sealed class PetWindow : Window
         UpdateDesktop(elapsed, screen);
         var before = new Point(Left, Top);
         UpdatePointerAndWalk(cursor, elapsed, frame, screen);
-        pet.AdvanceWalk((new Point(Left, Top) - before).Length / petScale.ScaleX, frame);
+        pet.AdvanceWalk((new Point(Left, Top) - before) / petScale.ScaleX);
     }
 
     private void MoveHighFivePointer()
@@ -609,10 +609,12 @@ sealed class PetWindow : Window
         bool canRoam = pet.Activity == Play.None
             && !pet.IsMouseCaptured && !dragging && !pet.IsMouseOver && !playTray.IsMouseOver;
         pet.RoamPose = roamTricks.Update(elapsed, canRoam && !following);
-        if (!canRoam)
+        bool inPlace = pet.Appearance is ISpritePetAppearance
+            && (pet.Activity != Play.None || pet.RoamPose.Trick != RoamTrick.None);
+        if (!canRoam || inPlace)
         {
             // Keep the hit area stable under the cursor during an interaction.
-            if (!pet.IsMouseCaptured && !dragging && !pet.IsMouseOver && !playTray.IsMouseOver)
+            if (!inPlace && !pet.IsMouseCaptured && !dragging && !pet.IsMouseOver && !playTray.IsMouseOver)
                 ResizePet(DesktopRoam.ScaleFor(position, position, icons), frame);
             return;
         }
