@@ -67,7 +67,7 @@ static class Program
                 CheckT3Completion();
                 CheckWellness(directory);
                 CheckTaskInbox(directory);
-                CheckWindowLayouts();
+                CheckWindowLayouts(window);
                 await BriefingSelfTest.Check(directory);
                 CheckHighFivePointer();
                 CheckCatWalk();
@@ -759,16 +759,57 @@ static class Program
         }
     }
 
-    private static void CheckWindowLayouts()
+    private static void CheckWindowLayouts(PetWindow window)
     {
         var workArea = new Rect(-1200, 26, 1200, 516);
         var sizes = new[] { 138, 107, 145, 117, 102 }.Select(height => new Size(328, height)).ToArray();
-        Require(ReminderStack.TryLayout(workArea, sizes, out var slots) && slots.Length == ReminderStack.Capacity
+        var pet = new Rect(-770, 236, 96, 85);
+        Require(ReminderStack.TryLayout(workArea, pet, sizes, out var slots) && slots.Length == ReminderStack.Capacity
             && slots.All(workArea.Contains) && slots[0].Left != slots[^1].Left
             && slots.Select((slot, index) => slots.Skip(index + 1).All(other => !slot.IntersectsWith(other))).All(clear => clear),
             "Reminder stack overlapped or escaped a short secondary display");
-        Require(!ReminderStack.TryLayout(new Rect(0, 0, 350, 250), sizes, out _),
+        Require(!ReminderStack.TryLayout(new Rect(0, 0, 350, 250), pet, sizes, out _),
             "Reminder stack accepted more cards than fit");
+        foreach (var edge in new[] { new Rect(-1198, 28, 96, 85), new Rect(-99, 455, 96, 85), pet })
+        {
+            Require(ReminderStack.TryLayout(workArea, edge, [sizes[0]], out var single)
+                && workArea.Contains(single[0]) && !single[0].IntersectsWith(edge)
+                && Math.Min(Math.Abs(single[0].Right - edge.Left), Math.Abs(single[0].Left - edge.Right)) <= 9,
+                "A reminder did not stay beside the pet at the screen edge");
+        }
+        Require(ReminderStack.TryLayout(new Rect(0, 0, 400, 800), new Rect(142, 340, 96, 85),
+            [sizes[0]], out var vertical) && vertical[0].Bottom <= 340, "Narrow screen did not use the space above the pet");
+        var original = window.ScreenAnchor;
+        using (var stack = new ReminderStack(window))
+        {
+            ReminderPopup? firstPopup = null;
+            try
+            {
+                foreach (var screen in System.Windows.Forms.Screen.AllScreens)
+                {
+                    var area = screen.WorkingArea;
+                    var cursor = System.Windows.Forms.Cursor.Position;
+                    int quarter = cursor.X < area.Left + area.Width / 2 ? 3 : 1;
+                    var anchor = new Point(area.Left + area.Width * quarter / 4, area.Top + area.Height / 2);
+                    window.PlaceAnchor(anchor, 0);
+                    stack.Tick(Stopwatch.GetTimestamp());
+                    if (firstPopup is not null)
+                        Require(window.ReminderWorkArea().Contains(new Rect(firstPopup.Window.Left, firstPopup.Window.Top,
+                            firstPopup.Size.Width, firstPopup.Size.Height)), "An existing reminder stayed on the old monitor");
+                    var popup = stack.TryShow("Follow test", new ReminderView("#FFC395"), null);
+                    Require(popup != null, "The reminder did not open");
+                    firstPopup ??= popup;
+                    var previousTop = popup!.Window.Top;
+                    window.PlaceAnchor(anchor + new Vector(0, 44), 0);
+                    stack.Tick(Stopwatch.GetTimestamp());
+                    Require(popup.Window.Top > previousTop + 5, "Open reminder did not move with the pet");
+                    // Keep earlier cards open while crossing to the next monitor.
+                    Require(window.ReminderWorkArea().Contains(new Rect(popup.Window.Left, popup.Window.Top,
+                        popup.Size.Width, popup.Size.Height)), "Reminder escaped the pet's monitor");
+                }
+            }
+            finally { window.PlaceAnchor(original, 0); }
+        }
         var wide = new Rect(0, 0, 1366, 720);
         var first = new Rect(PetTheme.PanelPosition(wide, new Size(555, 530), []), new Size(555, 530));
         var second = new Rect(PetTheme.PanelPosition(wide, new Size(514, 490), [first]), new Size(514, 490));

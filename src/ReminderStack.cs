@@ -111,6 +111,7 @@ sealed class ReminderStack(PetWindow owner) : IDisposable
     private const double Gap = 8;
     private readonly List<ReminderPopup> visible = [];
     private Rect display;
+    private Rect petBounds;
     private bool disposed;
 
     public bool HasSpace => !disposed && visible.Count < Capacity;
@@ -119,16 +120,16 @@ sealed class ReminderStack(PetWindow owner) : IDisposable
     public ReminderPopup? TryShow(string title, ReminderView view, Action? expired)
     {
         if (!HasSpace) return null;
-        if (visible.Count == 0) display = owner.ReminderWorkArea();
+        var (area, pet) = Placement();
         var frame = view.Frame;
-        frame.Width = Math.Min(frame.Width, Math.Max(1, display.Width - 2 * Inset));
+        frame.Width = Math.Min(frame.Width, Math.Max(1, area.Width - 2 * Inset));
         TextElement.SetFontFamily(frame, owner.FontFamily);
         TextOptions.SetTextFormattingMode(frame, TextFormattingMode.Display);
         frame.UseLayoutRounding = true;
         view.Countdown.Text = $"{PetWindow.NoticeDurationSeconds} 秒";
         frame.Measure(new Size(frame.Width, double.PositiveInfinity));
         var size = new Size(frame.Width, Math.Ceiling(frame.DesiredSize.Height));
-        if (!TryLayout(display, visible.Select(popup => popup.Size).Append(size).ToArray(), out var slots)) return null;
+        if (!TryLayout(area, pet, visible.Select(popup => popup.Size).Append(size).ToArray(), out var slots)) return null;
 
         var window = new Window
         {
@@ -143,11 +144,11 @@ sealed class ReminderStack(PetWindow owner) : IDisposable
             popup.IsClosed = true;
             visible.Remove(popup);
             if (disposed) return;
-            TryLayout(display, visible.Select(item => item.Size).ToArray(), out var remaining);
-            Move(remaining);
+            FollowOwner(force: true);
             SpaceAvailable?.Invoke();
         };
         visible.Add(popup);
+        (display, petBounds) = (area, pet);
         Move(slots);
         popup.Restart();
         window.Show();
@@ -159,27 +160,72 @@ sealed class ReminderStack(PetWindow owner) : IDisposable
         if (visible.Count == 0) return;
         foreach (var popup in visible.ToArray())
             if (popup.Window.IsVisible) popup.Tick(now);
+        FollowOwner();
     }
 
-    internal static bool TryLayout(Rect display, IReadOnlyList<Size> sizes, out Rect[] slots)
+    private (Rect Area, Rect Pet) Placement() =>
+        visible.Any(popup => popup.Window.IsMouseOver) ? (display, petBounds)
+            : (owner.ReminderWorkArea(), owner.ReminderPetBounds());
+
+    private void FollowOwner(bool force = false)
+    {
+        if (visible.Count == 0) return;
+        var (area, pet) = Placement();
+        if (!force && area == display && pet == petBounds) return;
+        if (!TryLayout(area, pet, visible.Select(popup => popup.Size).ToArray(), out var slots)) return;
+        (display, petBounds) = (area, pet);
+        Move(slots);
+    }
+
+    internal static bool TryLayout(Rect display, Rect pet, IReadOnlyList<Size> sizes, out Rect[] slots)
     {
         slots = new Rect[sizes.Count];
-        double top = display.Top + Inset, bottom = display.Bottom - Inset;
-        double right = display.Right - Inset, left = display.Left + Inset;
-        double y = top, columnWidth = 0;
+        if (sizes.Count == 0) return true;
+        double availableHeight = display.Height - 2 * Inset;
+        double x = 0, y = 0, columnWidth = 0, height = 0;
         for (int i = 0; i < sizes.Count; i++)
         {
             var size = sizes[i];
-            if (y > top && y + size.Height > bottom)
+            if (size.Height > availableHeight) return false;
+            if (y > 0 && y + size.Height > availableHeight)
             {
-                right -= columnWidth + Gap;
-                y = top;
+                x += columnWidth + Gap;
+                y = 0;
                 columnWidth = 0;
             }
-            if (y + size.Height > bottom || right - size.Width < left) return false;
-            slots[i] = new Rect(right - size.Width, y, size.Width, size.Height);
+            slots[i] = new Rect(new Point(x, y), size);
+            height = Math.Max(height, slots[i].Bottom);
             y += size.Height + Gap;
             columnWidth = Math.Max(columnWidth, size.Width);
+        }
+        double width = x + columnWidth;
+        if (width > display.Width - 2 * Inset) return false;
+
+        double left = display.Left + Inset, right = display.Right - Inset - width;
+        double top = display.Top + Inset, bottom = display.Bottom - Inset - height;
+        double cx = pet.Left + pet.Width / 2, cy = pet.Top + pet.Height / 2;
+        bool toLeft = pet.Right + Gap > right && cx > display.Left + display.Width / 2;
+        double side = toLeft ? pet.Left - Gap - width : pet.Right + Gap;
+        double down = cy - sizes[0].Height / 2;
+        double up = cy + sizes[0].Height / 2 - height;
+        bool growUp = Math.Abs(Math.Clamp(up, top, bottom) - up) < Math.Abs(Math.Clamp(down, top, bottom) - down);
+        double groupX = Math.Clamp(side, left, right);
+        double groupY = Math.Clamp(growUp ? up : down, top, bottom);
+        if (side < left || side > right)
+        {
+            // Tall narrow displays may have room above or below the pet instead.
+            if (pet.Top - Gap - height >= top || pet.Bottom + Gap <= bottom)
+            {
+                growUp = pet.Top - Gap - height >= top;
+                groupY = growUp ? pet.Top - Gap - height : pet.Bottom + Gap;
+                groupX = Math.Clamp(cx - width / 2, left, right);
+            }
+        }
+        for (int i = 0; i < slots.Length; i++)
+        {
+            var slot = slots[i];
+            slots[i] = new Rect(new Point(groupX + (toLeft ? width - slot.Right : slot.Left),
+                groupY + (growUp ? height - slot.Bottom : slot.Top)), slot.Size);
         }
         return true;
     }

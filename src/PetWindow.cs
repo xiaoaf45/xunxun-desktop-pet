@@ -464,6 +464,13 @@ sealed class PetWindow : Window
         return DesktopRect(Forms.Screen.FromPoint(new System.Drawing.Point((int)anchor.X, (int)anchor.Y)).WorkingArea);
     }
 
+    internal Rect ReminderPetBounds()
+    {
+        var bounds = petScale.TransformBounds(new Rect(0, 0, pet.Width, pet.Height));
+        bounds.Offset(Left + Canvas.GetLeft(pet), Top + Canvas.GetTop(pet));
+        return bounds;
+    }
+
     private void SetQuiet(bool value)
     {
         quiet = value;
@@ -499,7 +506,6 @@ sealed class PetWindow : Window
     private void Animate()
     {
         double elapsed = clock.Elapsed.TotalSeconds;
-        reminders.Tick(Stopwatch.GetTimestamp());
         double frame = Math.Clamp(elapsed - lastFrame, 0, 0.075);
         lastFrame = elapsed;
         pet.Time = elapsed;
@@ -511,6 +517,7 @@ sealed class PetWindow : Window
         UpdatePickup(elapsed, Mouse.LeftButton == MouseButtonState.Pressed, default);
         MoveHighFivePointer();
         AdvanceMotion(Forms.Cursor.Position, elapsed, frame);
+        reminders.Tick(Stopwatch.GetTimestamp());
         pet.InvalidateVisual();
         if (DateTime.UtcNow < cleanupAt) return;
         cleanupAt = DateTime.UtcNow.AddSeconds(30);
