@@ -12,6 +12,9 @@ count = sum(length for _, length in manifest["clips"].values())
 width, height, columns = 272, 244, 20
 sheet = Image.new("RGBA", (columns * width, (count + columns - 1) // columns * height))
 sleep = Image.open(Path(__file__).with_name("rest-poses.png")).convert("RGBA")
+# Round RGB to the nearest multiple of eight while preserving the full alpha channel.
+rgb = [min(255, ((value + 4) // 8) * 8) for value in range(256)]
+color_table = rgb * 3 + list(range(256))
 for clip, (start, length) in manifest["clips"].items():
     for i in range(length):
         if clip == "Rest":
@@ -26,7 +29,7 @@ for clip, (start, length) in manifest["clips"].items():
             box and box[0] > 0 and box[1] > 0 and box[2] < width and box[3] < height
         ), (clip, i, box)
         slot = start + i
-        sheet.paste(frame, (slot % columns * width, slot // columns * height))
+        sheet.paste(frame.point(color_table), (slot % columns * width, slot // columns * height))
 sheet.save(target / "tabby-motion.png", optimize=True)
 (target / "tabby-motion.json").write_text(
     json.dumps(manifest, indent=2) + "\n", encoding="utf8"

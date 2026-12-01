@@ -8,7 +8,7 @@
 
 ## 快速开始
 
-巡巡是 Windows x64 的 .NET 9 WPF 单文件程序。运行前请安装 [.NET 9 桌面运行时](https://dotnet.microsoft.com/download/dotnet/9.0)。
+巡巡是 Windows x64 的 .NET 9 WPF 单文件程序，当前 EXE 约 6.28 MB。运行前请安装 [.NET 9 桌面运行时](https://dotnet.microsoft.com/download/dotnet/9.0)。
 
 - 已有 ZIP 时，先把 `XunXun.exe` 解压到常用目录，再双击运行。
 - 从源码构建时，请在 Windows 上安装 .NET 9 SDK，再执行下面的命令。编译后打开 `release\XunXun.exe`。覆盖构建前，可以通过右键菜单的 **退出巡巡** 关闭正在使用的 EXE。
