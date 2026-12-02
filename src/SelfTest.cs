@@ -35,6 +35,7 @@ static class SelfTest
                 CheckWellness(directory);
                 CheckTaskInbox(directory);
                 CheckWindowLayouts(window);
+                await CheckReminderHold(directory);
                 await BriefingSelfTest.Check(directory);
                 CheckHighFivePointer();
                 CheckCatWalk();
@@ -726,6 +727,98 @@ static class SelfTest
         }
     }
 
+    private static async Task CheckReminderHold(string directory)
+    {
+        var window = new PetWindow(preview: true);
+        window.Show();
+        try
+        {
+            var pet = ((System.Windows.Controls.Canvas)window.Surface).Children.OfType<PetArt>().Single();
+            window.SetAppearance(PetAppearances.Find("ginger-cat"));
+            var work = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
+            var cursor = System.Windows.Forms.Cursor.Position;
+            window.PlaceAnchor(new Point(cursor.X < work.Left + work.Width / 2
+                ? work.Right - work.Width / 4 : work.Left + work.Width / 4, work.Top + work.Height / 2), 0);
+            double time = 0;
+            void Step()
+            {
+                var target = window.PointToScreen(new Point(450 + 12 * Math.Sin(time * 9), 219));
+                window.AdvanceMotion(new System.Drawing.Point((int)target.X, (int)target.Y), time += .033, .033);
+            }
+            for (int i = 0; i < 90 && !pet.Walking; i++) Step();
+            Require(pet.Walking, "Test pet did not start walking");
+            var position = window.ScreenAnchor;
+
+            async Task<(ReminderPopup Popup, long Rendered)> Show(string title)
+            {
+                var rendered = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+                ReminderPopup? item = null;
+                var view = new ReminderView("#FFC395", () => item?.Close());
+                view.Category.Text = title;
+                var popup = item = window.TryShowReminder(title, view, null)!;
+                popup.Window.ContentRendered += (_, _) => rendered.TrySetResult(Stopwatch.GetTimestamp());
+                popup.Tick(Stopwatch.GetTimestamp() + 60 * Stopwatch.Frequency);
+                Require(!popup.IsClosed, "The deadline was armed before first paint");
+                return (popup, await rendered.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+            }
+            var first = await Show("First");
+            Step();
+            Require(!pet.Walking && pet.HoldingNotice && window.ScreenAnchor == position,
+                "A moving pet did not stop for the reminder");
+            var poses = new DrawingVisual();
+            using (var dc = poses.RenderOpen())
+            {
+                for (int row = 0; row < PetAppearances.BuiltIn.Count; row++)
+                {
+                    var model = new PetArt { Appearance = PetAppearances.BuiltIn[row], HoldingNotice = true };
+                    model.Measure(new Size(136, 122));
+                    model.Arrange(new Rect(0, 0, 136, 122));
+                    for (int i = 0; i < 32; i++)
+                    {
+                        model.Time = i / 18d;
+                        model.InvalidateVisual();
+                        model.UpdateLayout();
+                        var image = new RenderTargetBitmap(272, 244, 192, 192, PixelFormats.Pbgra32);
+                        image.Render(model);
+                        dc.DrawImage(image, new Rect(i % 8 * 272, (row * 4 + i / 8) * 244, 272, 244));
+                    }
+                }
+            }
+            SaveBitmap(poses, 8 * 272, 8 * 244, Path.Combine(directory, "notice-poses.png"));
+            await Task.Delay(1000);
+            var second = await Show("Second");
+            ReminderPopup? manual = null;
+            var thirdView = new ReminderView("#FFC395", () => manual!.Close());
+            thirdView.Category.Text = new string('测', 100);
+            manual = window.TryShowReminder("Manual close", thirdView)!;
+            manual.Window.UpdateLayout();
+            var bounds = thirdView.CloseButton.TransformToAncestor(thirdView.Frame)
+                .TransformBounds(new Rect(thirdView.CloseButton.RenderSize));
+            Require(thirdView.CloseButton.IsVisible && bounds.Width >= 52 && bounds.Height >= 28
+                && new Rect(thirdView.Frame.RenderSize).Contains(bounds), "Close button clipped or hidden");
+            thirdView.CloseButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            Require(manual.IsClosed && !first.Popup.IsClosed && !second.Popup.IsClosed, "Close dismissed the wrong reminder");
+            foreach (var entry in new[] { first, second })
+            {
+                while (!entry.Popup.IsClosed)
+                {
+                    Step();
+                    Require(window.ScreenAnchor == position && pet.HoldingNotice && !pet.Walking,
+                        "The pet moved before the last popup closed");
+                    long now = Stopwatch.GetTimestamp();
+                    entry.Popup.Tick(now);
+                    double seconds = Stopwatch.GetElapsedTime(entry.Rendered, now).TotalSeconds;
+                    Require(!entry.Popup.IsClosed || seconds >= 9.99, "A rendered reminder expired early");
+                    Require(seconds < 15, "A rendered reminder failed to expire");
+                    await Task.Delay(35);
+                }
+            }
+            for (int i = 0; i < 240 && !pet.Walking; i++) Step();
+            Require(!pet.HoldingNotice && pet.Walking, $"Pet failed to resume after the last popup (hold={pet.HoldingNotice}, hover={pet.IsMouseOver}, play={pet.Activity}, trick={pet.RoamPose.Trick})");
+        }
+        finally { window.Close(); }
+    }
+
     private static void CheckWindowLayouts(PetWindow window)
     {
         var workArea = new Rect(-1200, 26, 1200, 516);
@@ -763,7 +856,8 @@ static class SelfTest
                     if (firstPopup is not null)
                         Require(window.ReminderWorkArea().Contains(new Rect(firstPopup.Window.Left, firstPopup.Window.Top,
                             firstPopup.Size.Width, firstPopup.Size.Height)), "An existing reminder stayed on the old monitor");
-                    var popup = stack.TryShow("Follow test", new ReminderView("#FFC395"), null);
+                    ReminderPopup? item = null;
+                    var popup = item = stack.TryShow("Follow test", new ReminderView("#FFC395", () => item?.Close()), null);
                     Require(popup != null, "The reminder did not open");
                     firstPopup ??= popup;
                     var previousTop = popup!.Window.Top;

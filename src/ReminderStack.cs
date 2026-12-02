@@ -20,25 +20,28 @@ sealed class ReminderView
     public TextBlock Detail { get; } = PetWindow.Label("", 12, "#CCC6DD");
     public TextBlock Countdown { get; } = PetWindow.Label("", 11, "#BAB2CB");
     public StackPanel Actions { get; } = new() { Orientation = Orientation.Horizontal };
+    public Button CloseButton { get; } = PetWindow.Action("关闭", false);
 
-    public ReminderView(string accent, Action? dismiss = null, bool wrap = false, bool hasDetail = true)
+    public ReminderView(string accent, Action dismiss, bool wrap = false, bool hasDetail = true)
     {
-        var header = new DockPanel();
-        if (dismiss is not null)
-        {
-            var close = PetWindow.Action("×", false);
-            close.ToolTip = "收起这条提醒";
-            System.Windows.Automation.AutomationProperties.SetName(close, "收起这条提醒");
-            close.Margin = new Thickness(8, 0, 0, 0);
-            close.Click += (_, _) => dismiss();
-            DockPanel.SetDock(close, Dock.Right);
-            header.Children.Add(close);
-        }
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        CloseButton.ToolTip = "收起这条提醒";
+        System.Windows.Automation.AutomationProperties.SetName(CloseButton, "关闭这条提醒");
+        CloseButton.Margin = new Thickness(8, 0, 0, 0);
+        CloseButton.MinWidth = 52;
+        CloseButton.MinHeight = 28;
+        CloseButton.Click += (_, _) => dismiss();
+        Grid.SetColumn(CloseButton, 3);
+        header.Children.Add(CloseButton);
         Countdown.VerticalAlignment = VerticalAlignment.Center;
-        DockPanel.SetDock(Countdown, Dock.Right);
+        Grid.SetColumn(Countdown, 2);
         header.Children.Add(Countdown);
-        DockPanel.SetDock(dot, Dock.Left);
         header.Children.Add(dot);
+        Grid.SetColumn(Category, 1);
         Category.VerticalAlignment = VerticalAlignment.Center;
         Category.TextTrimming = TextTrimming.CharacterEllipsis;
         header.Children.Add(Category);
@@ -70,11 +73,16 @@ sealed class ReminderPopup(Window window, Size size, TextBlock countdown, Action
 {
     public Window Window { get; } = window;
     public Size Size { get; } = size;
-    private long openedAt;
+    private long? openedAt;
     private int remaining;
     public bool IsClosed { get; set; }
 
     public void Restart()
+    {
+        if (openedAt.HasValue) StartCountdown();
+    }
+
+    public void StartCountdown()
     {
         openedAt = Stopwatch.GetTimestamp();
         SetCountdown(PetWindow.NoticeDurationSeconds);
@@ -82,7 +90,8 @@ sealed class ReminderPopup(Window window, Size size, TextBlock countdown, Action
 
     public void Tick(long now)
     {
-        int seconds = PetWindow.NoticeDurationSeconds - (int)Stopwatch.GetElapsedTime(openedAt, now).TotalSeconds;
+        if (IsClosed || openedAt is not { } start || now < start) return;
+        int seconds = PetWindow.NoticeDurationSeconds - (int)Stopwatch.GetElapsedTime(start, now).TotalSeconds;
         if (seconds <= 0)
         {
             expired?.Invoke();
@@ -115,6 +124,7 @@ sealed class ReminderStack(PetWindow owner) : IDisposable
     private bool disposed;
 
     public bool HasSpace => !disposed && visible.Count < Capacity;
+    public bool HasVisible => visible.Count > 0;
     public event Action? SpaceAvailable;
 
     public ReminderPopup? TryShow(string title, ReminderView view, Action? expired)
@@ -139,6 +149,12 @@ sealed class ReminderStack(PetWindow owner) : IDisposable
             Topmost = owner.Topmost, FontFamily = owner.FontFamily, UseLayoutRounding = true, Content = frame
         };
         var popup = new ReminderPopup(window, size, view.Countdown, expired);
+        void OnRendered(object? sender, EventArgs args)
+        {
+            window.ContentRendered -= OnRendered;
+            popup.StartCountdown();
+        }
+        window.ContentRendered += OnRendered;
         window.Closed += (_, _) =>
         {
             popup.IsClosed = true;
@@ -150,7 +166,6 @@ sealed class ReminderStack(PetWindow owner) : IDisposable
         visible.Add(popup);
         (display, petBounds) = (area, pet);
         Move(slots);
-        popup.Restart();
         window.Show();
         return popup;
     }

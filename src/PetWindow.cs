@@ -542,6 +542,19 @@ sealed class PetWindow : Window
 
     internal void AdvanceMotion(System.Drawing.Point cursor, double elapsed, double frame)
     {
+        pet.HoldingNotice = reminders.HasVisible;
+        if (pet.HoldingNotice)
+        {
+            pet.Walking = false;
+            pet.AdvanceWalk(default);
+            pet.RoamPose = roamTricks.Update(elapsed, false);
+            pet.PointerPose = PointerPose.None;
+            pet.RunPhase = -1;
+            chasingFast = false;
+            runTravel = 0;
+            catPace.Stop();
+            return;
+        }
         var point = ScreenAnchor;
         var screen = Forms.Screen.FromPoint(new System.Drawing.Point((int)point.X, (int)point.Y));
         UpdateDesktop(elapsed, screen);

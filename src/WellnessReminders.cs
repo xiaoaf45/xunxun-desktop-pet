@@ -126,7 +126,6 @@ sealed class WellnessReminders : IDisposable
         bool active = DesktopActivity.IsActive();
         var gap = Stopwatch.GetElapsedTime(lastTick, now);
         var elapsed = ActiveElapsed(gap, wasActive, active);
-        if (gap >= TimeSpan.FromSeconds(3)) SuspendPopup();
         lastTick = now;
         wasActive = active;
         var today = Today;

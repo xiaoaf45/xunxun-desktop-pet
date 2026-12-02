@@ -89,6 +89,12 @@ sealed class PetArt : FrameworkElement
     public double PlayTime { get; set; }
     public bool FacingLeft { get; set; }
     public bool Walking { get; set; }
+    private double? noticeSince;
+    internal bool HoldingNotice
+    {
+        get => noticeSince.HasValue;
+        set => noticeSince = value ? noticeSince ?? Time : null;
+    }
     internal double WalkDistance { get; private set; }
     private bool spriteWalking;
     private double horizontalTravel = 1;
@@ -121,6 +127,12 @@ sealed class PetArt : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
+        if (HoldingNotice && !IsBeingDragged &&
+            Activity is not (Play.Drink or Play.Stretch or Play.Newspaper or Play.Umbrella))
+        {
+            DrawNoticePose(dc);
+            return;
+        }
         if (Appearance is ISpritePetAppearance sprite)
         {
             double weight = Math.Min(walkRun / 7, 1) * Math.Clamp(1 - (Time - lastWalkAt) / .17, 0, 1);
@@ -212,6 +224,57 @@ sealed class PetArt : FrameworkElement
             DrawPaw(dc, paw.X, paw.Y, -15);
         }
         if (FacingLeft) dc.Pop();
+    }
+
+    private void DrawNoticePose(DrawingContext dc)
+    {
+        double seconds = Math.Max(0, Time - noticeSince.GetValueOrDefault());
+        double t = Math.Clamp(seconds / 1.15, 0, 1);
+        double glide = t * t * (3 - 2 * t);
+        double raised = .34 * glide;
+        Point paw;
+        if (Appearance is ISpritePetAppearance sprite)
+        {
+            double ahead = FacingLeft ? -.62 : .62;
+            var gaze = new Vector(ahead, .72 * glide - .35);
+            var look = new CatLook(gaze, gaze, seconds % 4.3 is > 2.8 and < 2.94 ? 2 : 0);
+            sprite.DrawScene(dc, draw, new PetScene(Play.HighFive, Time, raised * Play.HighFive.Duration(),
+                default, PointerPose.None, FacingLeft, false, false, 0, 0, 0, look));
+            paw = sprite.HighFiveContact(raised);
+        }
+        else
+        {
+            dc.PushTransform(new ScaleTransform(FacingLeft ? -1 : 1, 1, CanvasWidth / 2, 0));
+            draw.Oval(dc, 70, 108, 38, 5, "#33262541");
+            VectorAppearance.DrawBody(dc, draw, new PetPose(0, 0, 0, 4, PetExpression.Happy,
+                default, 0, false, Time % 4.7 > 4.55));
+            var (center, angle) = HighFivePaw(Math.Sin(raised * Math.PI));
+            DrawPaw(dc, center.X, center.Y, angle);
+            paw = VectorContact(raised);
+            dc.Pop();
+        }
+        dc.PushTransform(new ScaleTransform(FacingLeft ? -1 : 1, 1, CanvasWidth / 2, 0));
+        // The folded keel touches the paw at touchdown. The wings settle independently.
+        double x = (CanvasWidth - 17) * (1 - glide) + Math.Min(CanvasWidth - 16, paw.X + 2) * glide;
+        x = Math.Min(CanvasWidth - 14, x + 12 * Math.Sin(t * Math.PI));
+        double y = 23 * (1 - glide) + (paw.Y - 7) * glide - 9 * Math.Sin(t * Math.PI);
+        double flutter = Math.Sin(seconds * 15) * (1 - glide);
+        dc.PushTransform(new TranslateTransform(x, y));
+        double size = .60 + .25 * glide;
+        dc.PushTransform(new ScaleTransform(size, size));
+        dc.PushTransform(new RotateTransform(-14 * (1 - glide) + 4 * flutter));
+        draw.Shape(dc, "M-4,0 L-11,-16 L4,-5 L6,2 Z", "#F5B75F", "#895D46", .8);
+        draw.Shape(dc, "M-16,-5 L-11,-11 L-8,-10 L-4,-1 L2,1 L15,-6 L8,3 L1,6 L-6,2 L-10,-7 Z",
+            "#FFE4A4", "#795745", .95);
+        dc.PushTransform(new RotateTransform(22 * flutter + 2.5 * Math.Sin(seconds * 2.4) * glide, 0, 2));
+        draw.Shape(dc, "M-4,1 L10,-14 L7,0 L1,5 Z", "#FFF3CD", "#976F4A", .85);
+        draw.Shape(dc, "M-4,1 L10,-14 L1,3 Z", "#F5C979");
+        dc.Pop();
+        draw.Shape(dc, "M-10,-7 L-5,1 L1,6", null, "#BE8956", .65);
+        dc.Pop();
+        dc.Pop();
+        dc.Pop();
+        dc.Pop();
     }
 
     private void DrawRoamTrick(DrawingContext dc, RoamPose pose)
