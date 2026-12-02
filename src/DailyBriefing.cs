@@ -33,16 +33,17 @@ sealed class DailyBriefing : IDisposable
     private readonly List<ReminderPopup> popups = [];
     private Window? editor;
     private bool disposed;
+    private bool newsBatchReady;
 
     public DailyBriefing(PetWindow pet, TaskInbox inbox, Func<bool> canShow, Action openInbox,
-        BriefingClient? client = null)
+        BriefingClient? client = null, string? storageDirectory = null)
     {
         this.pet = pet;
         this.inbox = inbox;
         this.canShow = canShow;
         this.openInbox = openInbox;
         this.client = client ?? new BriefingClient();
-        string folder = HookRegistration.AppDataDirectory;
+        string folder = storageDirectory ?? HookRegistration.AppDataDirectory;
         optionsFile = Path.Combine(folder, "briefing-options.json");
         stateFile = Path.Combine(folder, "briefing-cache.json");
         options = (LocalState.Read<BriefingOptions>(optionsFile) ?? new()).Normalize();
@@ -90,17 +91,32 @@ sealed class DailyBriefing : IDisposable
             SaveState();
         }
 
-        if (!pet.HasReminderSpace || !BriefingSchedule.IsDue(options.Enabled, options.Time, state.ShownDay, now)) return;
+        if (!pet.HasReminderSpace) return;
+        bool digestDue = BriefingSchedule.IsDue(options.Enabled, options.Time, state.ShownDay, now);
+        bool newsDue = BriefingSchedule.IsDue(options.Enabled && options.News, options.Time, state.NewsDay, now);
+        bool retryNews = newsDue && (state.NextNewsTry is null || now >= state.NextNewsTry);
+        if (!digestDue && !(newsDue && (newsBatchReady || retryNews))) return;
         var sources = options.DigestSources().ToArray();
         if (sources.Length == 0) return;
-        if (state.FetchDay != day)
+        if (digestDue && state.FetchDay != day)
         {
             _ = Refresh(now, sources, updated => updated with { FetchDay = day });
             return;
         }
-        var note = BriefingSchedule.Build(options, state, now);
-        if (note.Copy.Length > 0 && !Announce("每日简报", note.Copy, "查看简报", Show, "#C5B6FF", Play.Newspaper)) return;
-        state = state with { ShownDay = day, Seen = note.Seen };
+        if (retryNews && !newsBatchReady)
+        {
+            _ = Refresh(now, sources.Where(BriefingClient.IsNews).ToArray());
+            return;
+        }
+        var note = BriefingSchedule.Build(options, state, now, digestDue, newsDue);
+        if (note.Copy.Length > 0 && !Announce(digestDue ? "每日简报" : "中文 AI 资讯", note.Copy, "查看简报", Show,
+            "#C5B6FF", Play.Newspaper, note.Lead)) return;
+        state = state with
+        {
+            ShownDay = day, Seen = note.Seen, NewsDay = note.Lead.HasValue ? day : state.NewsDay,
+            NextNewsTry = newsDue && !note.Lead.HasValue ? now.AddMinutes(30) : null
+        };
+        newsBatchReady = false;
         SaveState();
     }
 
@@ -119,6 +135,7 @@ sealed class DailyBriefing : IDisposable
             var results = await Task.WhenAll(sources.Select(source => client.Fetch(source, current, now, next.Token)));
             if (next.IsCancellationRequested || disposed) return;
             state = state.WithResults(results);
+            if (sources.Any(BriefingClient.IsNews)) newsBatchReady = true;
             if (markFetched is not null) state = markFetched(state);
             SaveState();
         }
@@ -178,13 +195,19 @@ sealed class DailyBriefing : IDisposable
             || options.Key(BriefingSource.Weather) != updated.Key(BriefingSource.Weather);
         bool changedDigest = !options.DigestSources().Select(options.Key)
             .SequenceEqual(updated.DigestSources().Select(updated.Key));
+        bool changedFilter = updated.Keywords != options.Keywords;
         options = updated;
         LocalState.Write(optionsFile, options);
-        if (changedWeather || changedDigest)
+        if (changedWeather || changedDigest || changedFilter)
         {
             request?.Cancel();
             if (changedWeather) state = state with { WeatherFetchDay = null };
             if (changedDigest) state = state with { FetchDay = null };
+            if (changedDigest || changedFilter)
+            {
+                state = state with { NextNewsTry = null };
+                newsBatchReady = false;
+            }
             SaveState();
         }
         Render();
@@ -223,7 +246,7 @@ sealed class DailyBriefing : IDisposable
         }
         if (!options.News) return;
 
-        var news = Section("前沿 AI 资讯");
+        var news = Section("中文 AI 资讯");
         var feeds = sources.Where(BriefingClient.IsNews).ToArray();
         var snapshots = feeds.Select(source => state.Find(options, source)).OfType<BriefingSnapshot>().ToArray();
         var now = DateTimeOffset.Now;
@@ -240,7 +263,8 @@ sealed class DailyBriefing : IDisposable
                 : $" · 缓存 {cache.FetchedAt.ToLocalTime():MM-dd HH:mm}"));
         }
         if (articles.Length == 0)
-            Message(news, snapshots.Length > 0 ? "近 7 天暂无符合筛选条件的资讯。" : "刷新后可查看资讯。");
+            Message(news, snapshots.Length == 0 ? "点击刷新，获取中文资讯。" : string.IsNullOrWhiteSpace(options.Keywords)
+                ? "近 7 天暂无中文资讯。" : $"近 7 天没有匹配「{options.Keywords}」的中文资讯，可在订阅设置调整关键词。");
     }
 
     private StackPanel Section(string title)
@@ -286,9 +310,7 @@ sealed class DailyBriefing : IDisposable
         open.Margin = new Thickness(8, 0, 0, 0);
         open.Click += (_, _) =>
         {
-            if (!BriefingClient.CanOpen(source, item.Url)) return;
-            try { using var process = Process.Start(new ProcessStartInfo(item.Url) { UseShellExecute = true }); }
-            catch (Win32Exception) { error.Text = "无法打开来源"; error.Visibility = Visibility.Visible; }
+            if (!OpenSource(source, item.Url)) { error.Text = "无法打开来源"; error.Visibility = Visibility.Visible; }
         };
         var layout = new DockPanel();
         DockPanel.SetDock(open, Dock.Right);
@@ -305,7 +327,19 @@ sealed class DailyBriefing : IDisposable
         parent.Children.Add(label);
     }
 
-    private bool Announce(string title, string copy, string action, Action open, string accent, Play animation = Play.None)
+    private static bool OpenSource(BriefingSource source, string url)
+    {
+        if (!BriefingClient.CanOpen(source, url)) return false;
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            return true;
+        }
+        catch (Win32Exception) { return false; }
+    }
+
+    private bool Announce(string title, string copy, string action, Action open, string accent, Play animation = Play.None,
+        BriefingRow? article = null)
     {
         ReminderPopup? popup = null;
         var view = new ReminderView(accent, () => popup?.Close(), wrap: true);
@@ -316,6 +350,17 @@ sealed class DailyBriefing : IDisposable
         var go = PetWindow.Action(action, true);
         go.Click += (_, _) => { popup?.Close(); open(); };
         view.Actions.Children.Add(go);
+        if (article is { } lead)
+        {
+            var read = PetWindow.Action("读这篇原文", false);
+            read.Margin = new Thickness(6, 0, 0, 0);
+            read.Click += (_, _) =>
+            {
+                if (OpenSource(lead.Source, lead.Item.Url)) popup?.Close();
+                else view.Detail.Text = "无法打开来源，可在简报中重试。";
+            };
+            view.Actions.Children.Add(read);
+        }
         popup = pet.TryShowReminder(title + "提醒", view);
         if (popup is null) return false;
         popups.Add(popup);

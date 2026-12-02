@@ -8,7 +8,8 @@ sealed record BriefingFailure(BriefingSource Source, string Key, string Message)
 
 sealed record BriefingState(DateOnly? FetchDay = null, DateOnly? ShownDay = null, DateOnly? RecapDay = null,
     BriefingSnapshot[]? Cache = null, BriefingFailure[]? Failures = null, string[]? Seen = null,
-    DateOnly? WeatherFetchDay = null, DateOnly? WeatherDay = null)
+    DateOnly? WeatherFetchDay = null, DateOnly? WeatherDay = null,
+    DateOnly? NewsDay = null, DateTimeOffset? NextNewsTry = null)
 {
     public BriefingSnapshot? Find(BriefingOptions options, BriefingSource source) =>
         (Cache ?? []).FirstOrDefault(row => row?.Source == source && row.Key == options.Key(source)
@@ -38,7 +39,7 @@ sealed record BriefingState(DateOnly? FetchDay = null, DateOnly? ShownDay = null
 
 readonly record struct BriefingRow(BriefingSource Source, BriefingItem Item);
 
-sealed record BriefingNotice(string Copy, string[] Seen);
+sealed record BriefingNotice(string Copy, string[] Seen, BriefingRow? Lead);
 
 readonly record struct WeatherHour(int Hour, double? Temperature, int? RainChance, bool Rain);
 
@@ -87,12 +88,14 @@ static class BriefingSchedule
         return tips.Count == 0 ? null : new($"{weather.Title} · 今天余下时段\n{string.Join("\n", tips)}", rain);
     }
 
-    public static BriefingRow[] News(IEnumerable<BriefingSnapshot> sources, string keywords, DateTimeOffset now)
+    public static BriefingRow[] News(IEnumerable<BriefingSnapshot> sources, string keywords, DateTimeOffset now,
+        IReadOnlySet<string>? seen = null)
     {
         var words = keywords.Split(KeywordSeparators, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var rows = sources.Where(source => BriefingClient.IsNews(source.Source))
             .SelectMany(source => Rows(source))
-            .Where(row => row.Item.Published is { } date && date >= now.AddDays(-7) && date <= now.AddMinutes(10));
+            .Where(row => row.Item.Published is { } date && date >= now.AddDays(-7) && date <= now.AddMinutes(10)
+                && seen?.Contains(row.Item.Id) != true);
         if (words.Length > 0)
             rows = rows.Where(row => words.Any(word =>
                 row.Item.Title.Contains(word, StringComparison.OrdinalIgnoreCase)
@@ -106,11 +109,13 @@ static class BriefingSchedule
             && BriefingClient.CanOpen(source.Source, item.Url))
             .Select(item => new BriefingRow(source.Source, item));
 
-    public static BriefingNotice Build(BriefingOptions options, BriefingState state, DateTimeOffset now)
+    public static BriefingNotice Build(BriefingOptions options, BriefingState state, DateTimeOffset now,
+        bool includeDigest = true, bool includeNews = true)
     {
         var known = (state.Seen ?? []).Where(id => !string.IsNullOrWhiteSpace(id)).ToArray();
         var seen = new HashSet<string>(known, StringComparer.Ordinal);
-        var snapshots = options.DigestSources().Where(source => state.Failure(options, source) is null)
+        var snapshots = options.DigestSources().Where(source => BriefingClient.IsNews(source) ? includeNews : includeDigest)
+            .Where(source => state.Failure(options, source) is null)
             .Select(source => state.Find(options, source))
             .OfType<BriefingSnapshot>().Where(source => Day(source.FetchedAt) == Day(now)).ToArray();
         var items = snapshots.SelectMany(Rows).ToArray();
@@ -118,14 +123,16 @@ static class BriefingSchedule
         int updates = releases.Count(row => !seen.Contains(row.Item.Id) && known.Any(id =>
             id.StartsWith($"release/{row.Source}/", StringComparison.Ordinal)));
         var repos = items.Where(row => row.Source == BriefingSource.Github && !seen.Contains(row.Item.Id)).ToArray();
-        var news = News(snapshots, options.Keywords, now).Where(row => !seen.Contains(row.Item.Id)).ToArray();
+        var news = News(snapshots, options.Keywords, now, seen);
         var summary = new List<string>();
         if (updates > 0) summary.Add($"{updates} 个工具有新正式版");
         if (repos.Length > 0) summary.Add($"{repos.Length} 个新项目");
-        if (news.Length > 0) summary.Add($"{news.Length} 条新资讯");
+        if (news.Length > 0) summary.Add($"{news.Length} 条中文 AI 资讯");
         string[] latest = releases.Concat(repos).Concat(news).Select(row => row.Item.Id).Concat(known)
             .Distinct(StringComparer.Ordinal).Take(300).ToArray();
-        return new(string.Join("  ·  ", summary), latest);
+        string copy = string.Join("  ·  ", summary);
+        if (news.Length > 0) copy += $"\n{news[0].Item.Title}";
+        return new(copy, latest, news.Length > 0 ? news[0] : null);
     }
 }
 

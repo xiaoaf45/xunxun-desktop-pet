@@ -14,7 +14,8 @@ using System.Xml.Linq;
 
 namespace XunXun;
 
-enum BriefingSource { Weather, Claude, Codex, Github, OpenAI, DeepMind, HuggingFace }
+// Values are persisted in briefing-cache.json. 5 and 6 belong to retired English feeds.
+enum BriefingSource { Weather, Claude, Codex, Github, OpenAI, QbitAI = 7, Leiphone = 8 }
 
 sealed record BriefingCity(string Label, double Latitude, double Longitude, string? TimeZone = null)
 {
@@ -60,8 +61,8 @@ sealed record BriefingOptions(bool Enabled = false, string Time = "08:30", bool 
         if (News)
         {
             yield return BriefingSource.OpenAI;
-            yield return BriefingSource.DeepMind;
-            yield return BriefingSource.HuggingFace;
+            yield return BriefingSource.QbitAI;
+            yield return BriefingSource.Leiphone;
         }
     }
 
@@ -70,6 +71,7 @@ sealed record BriefingOptions(bool Enabled = false, string Time = "08:30", bool 
         BriefingSource.Weather when City is { } city => FormattableString.Invariant(
             $"weather:noon:{city.Latitude:R},{city.Longitude:R}:{city.TimeZone}:{city.Label}"),
         BriefingSource.Github => $"github:{Topic}",
+        BriefingSource.OpenAI => "OpenAI:zh-Hans-CN",
         _ => source.ToString()
     };
 }
@@ -95,9 +97,9 @@ sealed class BriefingClient(HttpClient? client = null, TimeSpan? requestTimeout 
         BriefingSource.Claude => "Claude Code",
         BriefingSource.Codex => "Codex CLI",
         BriefingSource.Github => "GitHub",
-        BriefingSource.OpenAI => "OpenAI",
-        BriefingSource.DeepMind => "Google DeepMind",
-        BriefingSource.HuggingFace => "Hugging Face",
+        BriefingSource.OpenAI => "OpenAI 中文",
+        BriefingSource.QbitAI => "量子位",
+        BriefingSource.Leiphone => "雷峰网 · AI",
         _ => ""
     };
 
@@ -135,12 +137,40 @@ sealed class BriefingClient(HttpClient? client = null, TimeSpan? requestTimeout 
                 BriefingSource.Github => ParseRepos(body),
                 _ => ParseFeed(body, source, now)
             };
+            if (source == BriefingSource.OpenAI && items.Length > 0)
+                items = await AvailableChineseEditions(items, token).ConfigureAwait(false);
             return new(source, key, new(source, key, now, items));
         }
         catch (Exception error) when (IsSourceError(error) && !token.IsCancellationRequested)
         {
             return new(source, key, null, ErrorMessage(error));
         }
+    }
+
+    private async Task<BriefingItem[]> AvailableChineseEditions(BriefingItem[] items, CancellationToken token)
+    {
+        // Some localized RSS links redirect back to the English edition. Check the
+        // newest candidates without downloading article bodies, sharing one deadline.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(requestTimeout ?? TimeSpan.FromSeconds(10));
+        var candidates = items.Take(8).ToArray();
+        async Task<bool?> Available(BriefingItem item)
+        {
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Head, item.Url);
+                request.Headers.UserAgent.ParseAdd("XunXun-DesktopPet/1.0");
+                using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
+                    deadline.Token).ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+                return CanOpen(BriefingSource.OpenAI, response.RequestMessage?.RequestUri?.AbsoluteUri);
+            }
+            catch (Exception e) when (IsSourceError(e) && !token.IsCancellationRequested) { return null; }
+        }
+        var available = await Task.WhenAll(candidates.Select(Available)).ConfigureAwait(false);
+        if (!available.Contains(true) && available.Contains(null))
+            throw new HttpRequestException("Could not verify a Chinese edition.");
+        return candidates.Where((_, i) => available[i] == true).ToArray();
     }
 
     private async Task<string> GetWeather(string endpoint, CancellationToken token)
@@ -322,9 +352,11 @@ sealed class BriefingClient(HttpClient? client = null, TimeSpan? requestTimeout 
                 && (string?)el.Attribute("rel") is null or "alternate");
             string? link = (string?)href?.Attribute("href") ?? href?.Value;
             var date = ParseDate(Element(row, "pubDate") ?? Element(row, "published") ?? Element(row, "updated"));
-            if (title.Length == 0 || date is null || date < now.AddDays(-7) || date > now.AddMinutes(10)
+            if (!HasChineseText(title) || date is null || date < now.AddDays(-7) || date > now.AddMinutes(10)
+                || string.IsNullOrWhiteSpace(link)
                 || !Uri.TryCreate(new Uri(FeedUrl(source)), link, out var uri) || !CanOpen(source, uri.AbsoluteUri)) continue;
             string description = Text(Markup.Replace(Element(row, "description") ?? Element(row, "summary") ?? "", " "), 170);
+            if (!HasChineseText(description)) description = "";
             string id = uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
             items.Add(new(id, title, description, uri.AbsoluteUri, date));
         }
@@ -341,21 +373,27 @@ sealed class BriefingClient(HttpClient? client = null, TimeSpan? requestTimeout 
             BriefingSource.Claude => uri.Host == "github.com" && uri.AbsolutePath.StartsWith("/anthropics/claude-code/releases/", StringComparison.OrdinalIgnoreCase),
             BriefingSource.Codex => uri.Host == "github.com" && uri.AbsolutePath.StartsWith("/openai/codex/releases/", StringComparison.OrdinalIgnoreCase),
             BriefingSource.Github => uri.Host == "github.com" && Regex.IsMatch(uri.AbsolutePath, @"\A/[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+/?\z"),
-            BriefingSource.OpenAI => uri.Host is "openai.com" or "www.openai.com",
-            BriefingSource.DeepMind => uri.Host == "deepmind.google",
-            BriefingSource.HuggingFace => uri.Host == "huggingface.co" && uri.AbsolutePath.StartsWith("/blog/", StringComparison.Ordinal),
+            BriefingSource.OpenAI => uri.Host is ("openai.com" or "www.openai.com")
+                && uri.AbsolutePath.StartsWith("/zh-Hans-CN/", StringComparison.OrdinalIgnoreCase),
+            BriefingSource.QbitAI => uri.Host is ("qbitai.com" or "www.qbitai.com")
+                && Regex.IsMatch(uri.AbsolutePath, @"\A/\d{4}/\d{2}/\d+\.html\z"),
+            BriefingSource.Leiphone => uri.Host is ("leiphone.com" or "www.leiphone.com")
+                && uri.AbsolutePath.StartsWith("/category/ai/", StringComparison.Ordinal)
+                && uri.AbsolutePath.EndsWith(".html", StringComparison.Ordinal),
             _ => false
         };
     }
 
-    internal static bool IsNews(BriefingSource source) => source is BriefingSource.OpenAI or BriefingSource.DeepMind
-        or BriefingSource.HuggingFace;
+    internal static bool IsNews(BriefingSource source) => source is BriefingSource.OpenAI or BriefingSource.QbitAI
+        or BriefingSource.Leiphone;
+
+    private static bool HasChineseText(string text) => text.Any(c => c is >= '\u3400' and <= '\u9fff');
 
     private static string FeedUrl(BriefingSource source) => source switch
     {
-        BriefingSource.OpenAI => "https://openai.com/news/rss.xml",
-        BriefingSource.DeepMind => "https://deepmind.google/blog/rss.xml",
-        BriefingSource.HuggingFace => "https://huggingface.co/blog/feed.xml",
+        BriefingSource.OpenAI => "https://openai.com/zh-Hans-CN/news/rss.xml",
+        BriefingSource.QbitAI => "https://www.qbitai.com/feed",
+        BriefingSource.Leiphone => "https://www.leiphone.com/feed",
         _ => throw new InvalidOperationException("Feed unavailable.")
     };
 

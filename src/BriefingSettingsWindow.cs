@@ -47,7 +47,7 @@ static class BriefingSettingsWindow
         var releases = AddCheck(feeds, "Claude Code 和 Codex 正式版", options.Releases);
         var github = AddCheck(feeds, "GitHub 主题 Top 3", options.Github);
         var topic = AddInput(feeds, "GitHub 主题", options.Topic, 35);
-        var news = AddCheck(feeds, "前沿 AI 资讯", options.News);
+        var news = AddCheck(feeds, "中文 AI 资讯", options.News);
         var keywords = AddInput(feeds, "资讯关键词（用逗号分隔，可留空）", options.Keywords, 160);
         body.Children.Add(PetTheme.Tile(feeds));
         var error = PetWindow.Label("", 12, "#FFC185");

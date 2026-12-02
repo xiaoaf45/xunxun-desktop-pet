@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using System.Xml;
 
 namespace XunXun;
@@ -48,15 +49,17 @@ static class BriefingSelfTest
         string old = now.AddDays(-10).UtcDateTime.ToString("r", CultureInfo.InvariantCulture);
         return $$"""
         <rss><channel>
-          <item><title>Agent 定位</title><pubDate>{{recent}}</pubDate><link>https://openai.com/index/agent</link>
+          <item><title>Agent 定位</title><pubDate>{{recent}}</pubDate><link>https://openai.com/zh-Hans-CN/index/agent</link>
             <description><![CDATA[<p>研究 &amp; 实验</p>]]></description></item>
-          <item><title>Agent 定位重复</title><pubDate>{{recent}}</pubDate><link>https://openai.com/index/agent?utm=duplicate</link></item>
-          <item><title>Agent 工具</title><pubDate>{{recent}}</pubDate><link>https://openai.com/index/tool</link></item>
-          <item><title>Agent 工作流</title><pubDate>{{recent}}</pubDate><link>https://openai.com/index/workflow</link></item>
-          <item><title>Agent 更新</title><pubDate>{{recent}}</pubDate><link>https://openai.com/index/other</link></item>
-          <item><title>旧文</title><pubDate>{{old}}</pubDate><link>https://openai.com/index/old</link></item>
-          <item><title>缺日期</title><link>https://openai.com/index/undated</link></item>
-          <item><title>地址错误</title><pubDate>{{recent}}</pubDate><link>http://openai.com/index/bad</link></item>
+          <item><title>Agent 定位重复</title><pubDate>{{recent}}</pubDate><link>https://openai.com/zh-Hans-CN/index/agent?utm=duplicate</link></item>
+          <item><title>Agent 工具</title><pubDate>{{recent}}</pubDate><link>https://openai.com/zh-Hans-CN/index/tool</link></item>
+          <item><title>Agent 工作流</title><pubDate>{{recent}}</pubDate><link>https://openai.com/zh-Hans-CN/index/workflow</link></item>
+          <item><title>Agent 更新</title><pubDate>{{recent}}</pubDate><link>https://openai.com/zh-Hans-CN/index/other</link></item>
+          <item><title>旧文</title><pubDate>{{old}}</pubDate><link>https://openai.com/zh-Hans-CN/index/old</link></item>
+          <item><title>缺日期</title><link>https://openai.com/zh-Hans-CN/index/undated</link></item>
+          <item><title>地址错误</title><pubDate>{{recent}}</pubDate><link>http://openai.com/zh-Hans-CN/index/bad</link></item>
+          <item><title>Model release in English</title><pubDate>{{recent}}</pubDate><link>https://openai.com/zh-Hans-CN/index/english</link></item>
+          <item><title>模型发布</title><pubDate>{{recent}}</pubDate><link>https://openai.com/index/english-page</link></item>
         </channel></rss>
         """;
     }
@@ -94,15 +97,27 @@ static class BriefingSelfTest
         var rss = BriefingClient.ParseFeed(Feed(now), BriefingSource.OpenAI, now);
         string atom = $$"""
             <feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Atom 文章</title>
-              <link rel="alternate" href="/blog/atom-test"/><updated>{{now:O}}</updated>
+              <link rel="alternate" href="/2026/11/123.html"/><updated>{{now:O}}</updated>
             </entry></feed>
             """;
         Require(rss.Length == 4 && rss[0].Detail == "研究 & 实验"
-            && BriefingClient.ParseFeed(atom, BriefingSource.DeepMind, now).Single().Url == "https://deepmind.google/blog/atom-test",
+            && BriefingClient.ParseFeed(atom, BriefingSource.QbitAI, now).Single().Url == "https://www.qbitai.com/2026/11/123.html",
             "B05 RSS or Atom parsing, link deduplication, or date validation failed");
-        var articles = new BriefingSnapshot(BriefingSource.OpenAI, "OpenAI", now, rss);
+        var articles = Snapshot(defaults, BriefingSource.OpenAI, now, rss);
         Require(BriefingSchedule.News([articles], "Agent，模型", now).Length == 3
             && BriefingSchedule.News([articles], " unrelated ", now).Length == 0, "B05 keyword matching or item cap failed");
+        var local = BriefingClient.ParseFeed(Feed(now).Replace("Agent 定位</title>", "新模型发布</title>"),
+            BriefingSource.OpenAI, now);
+        var newsOnly = defaults with { Releases = false, Github = false, Keywords = "模型" };
+        var newsState = new BriefingState(Cache: [Snapshot(newsOnly, BriefingSource.OpenAI, now, local)]);
+        var headline = BriefingSchedule.Build(newsOnly, newsState, now, includeDigest: false);
+        Require(headline.Lead?.Item.Title == "新模型发布" && headline.Copy.Contains("新模型发布") &&
+            BriefingSchedule.Build(newsOnly, newsState with { Seen = headline.Seen }, now).Copy.Length == 0,
+            "Chinese keyword failed to produce a readable, non-repeating news alert");
+        Require(new BriefingState(Cache: [articles with { Key = "OpenAI" }]).Find(newsOnly, BriefingSource.OpenAI) is null
+            && !BriefingClient.CanOpen(BriefingSource.Leiphone, "https://www.leiphone.com/category/games/story.html")
+            && !BriefingClient.CanOpen(BriefingSource.QbitAI, "https://www.qbitai.com.invalid/2026/12/1.html"),
+            "Retired English cache, unrelated section or foreign host accepted");
         Throws<XmlException>(() => BriefingClient.ParseFeed(
             """<!DOCTYPE rss [<!ENTITY x SYSTEM "file:///blocked">]><rss><channel>&x;</channel></rss>""",
             BriefingSource.OpenAI, now), "B05 external XML entity accepted");
@@ -133,6 +148,8 @@ static class BriefingSelfTest
 
         await CheckTransport(configured, state, now);
         await CheckWeatherFallback(configured, now);
+        await CheckChineseEditionLinks(defaults, now);
+        await CheckChineseNewsDelivery(directory, now);
         Require(!BriefingSchedule.IsDue(true, "08:30", null, now.AddMinutes(-31))
             && BriefingSchedule.IsDue(true, "08:30", null, now)
             && !BriefingSchedule.IsDue(true, "08:30", BriefingSchedule.Day(now), now.AddHours(1))
@@ -155,6 +172,75 @@ static class BriefingSelfTest
             && !BriefingClient.CanOpen(BriefingSource.Github, "file:///C:/temp")
             && !BriefingClient.CanOpen(BriefingSource.OpenAI, "https://openai.com:444/index/test"),
             "B10 unsafe outbound link accepted");
+    }
+
+    private static async Task CheckChineseEditionLinks(BriefingOptions options, DateTimeOffset now)
+    {
+        using var http = new HttpClient(new FixtureHandler((request, _) =>
+        {
+            if (request.Method == HttpMethod.Get) return Task.FromResult(Body(Feed(now)));
+            var final = request.RequestUri!;
+            if (!final.AbsolutePath.EndsWith("/tool", StringComparison.Ordinal))
+                final = new Uri("https://openai.com/index/english-only");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { RequestMessage = new HttpRequestMessage(HttpMethod.Head, final) });
+        }));
+        var result = await new BriefingClient(http).Fetch(BriefingSource.OpenAI, options, now, CancellationToken.None);
+        Require(result.Snapshot?.Items is [{ Title: "Agent 工具" }],
+            "A localized URL pointing to the English edition was offered as a Chinese article");
+    }
+
+    private static async Task CheckChineseNewsDelivery(string directory, DateTimeOffset now)
+    {
+        string folder = Path.Combine(directory, "news-" + Guid.NewGuid().ToString("N"));
+        string cacheFile = Path.Combine(folder, "briefing-cache.json");
+        var options = new BriefingOptions(Enabled: true, Time: "08:30", Weather: false, Releases: false,
+            Github: false, Keywords: "模型");
+        var day = BriefingSchedule.Day(now);
+        LocalState.Write(Path.Combine(folder, "briefing-options.json"), options);
+        LocalState.Write(cacheFile, new BriefingState(FetchDay: day, ShownDay: day));
+        bool recovered = false;
+        int requests = 0;
+        using var http = new HttpClient(new FixtureHandler((request, _) =>
+        {
+            Interlocked.Increment(ref requests);
+            if (recovered && request.RequestUri!.Host == "www.qbitai.com")
+                return Task.FromResult(Body($"""
+                    <rss><channel><item><title>新模型发布</title><pubDate>{now:R}</pubDate>
+                    <link>https://www.qbitai.com/2026/12/123.html</link></item></channel></rss>
+                    """));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        }));
+        var owner = new PetWindow(preview: true);
+        owner.Show();
+        try
+        {
+            using var briefing = new DailyBriefing(owner, new TaskInbox(Path.Combine(folder, "inbox.json")),
+                () => true, () => { }, new BriefingClient(http), folder);
+            async Task Settle(DateTimeOffset at, Func<BriefingState, bool> complete)
+            {
+                for (int i = 0; i < 100; i++)
+                {
+                    briefing.Tick(at, true);
+                    if (LocalState.Read<BriefingState>(cacheFile) is { } saved && complete(saved)) return;
+                    await Task.Delay(10);
+                }
+                throw new Exception("News scheduler failed to settle");
+            }
+            await Settle(now, s => s.NextNewsTry == now.AddMinutes(30) && s.NewsDay is null);
+            int failedBatch = requests;
+            briefing.Tick(now.AddMinutes(29), true);
+            Require(failedBatch == 3 && requests == failedBatch, "News failure retried before its deadline");
+            recovered = true;
+            await Settle(now.AddMinutes(30), s => s.NewsDay == day && s.Seen?.Length == 1);
+            var popup = owner.OwnedWindows.OfType<Window>().Single(w => w.Title.Contains("中文 AI 资讯"));
+            popup.Close();
+            int successBatch = requests;
+            briefing.Tick(now.AddHours(2), true);
+            Require(requests == successBatch && owner.OwnedWindows.Count == 0,
+                "Successful news catch-up ran twice in one day");
+        }
+        finally { owner.Close(); }
     }
 
     private static async Task CheckWeatherFallback(BriefingOptions options, DateTimeOffset now)
@@ -236,13 +322,13 @@ static class BriefingSelfTest
                 return Body(Repositories);
             }
             if (uri.AbsolutePath.Contains("codex", StringComparison.Ordinal)) return Body("{broken}");
-            if (uri.Host == "huggingface.co") return Body(new string('A', 2 * 1024 * 1024 + 1));
+            if (uri.Host == "www.leiphone.com") return Body(new string('A', 2 * 1024 * 1024 + 1));
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
             throw new InvalidOperationException("A pending request should have been canceled.");
         }));
         var transport = new BriefingClient(http, TimeSpan.FromMilliseconds(40));
         var result = await Task.WhenAll(new[] { BriefingSource.Weather, BriefingSource.Github, BriefingSource.Codex,
-            BriefingSource.Claude, BriefingSource.HuggingFace }.Select(source => transport.Fetch(source, options, now, CancellationToken.None)));
+            BriefingSource.Claude, BriefingSource.Leiphone }.Select(source => transport.Fetch(source, options, now, CancellationToken.None)));
         var updated = state.WithResults(result);
         Require(result.Count(row => row.Snapshot is not null) == 1 && result.Any(row => row.Error == "查询超时")
             && updated.Failure(options, BriefingSource.Weather)?.Message == "来源暂时限制访问"
@@ -251,7 +337,7 @@ static class BriefingSelfTest
             && updated.Failure(options, BriefingSource.Codex) is not null
             && !BriefingSchedule.Build(options, updated, now).Copy.Contains("预报"),
             "B06 limited, timed-out, bad data and successful sources did not degrade independently");
-        Require(updated.Failure(options, BriefingSource.HuggingFace) is not null, "B10 oversized response accepted");
+        Require(updated.Failure(options, BriefingSource.Leiphone) is not null, "B10 oversized response accepted");
         using var cancel = new CancellationTokenSource();
         cancel.Cancel();
         try
