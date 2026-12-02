@@ -41,7 +41,7 @@ static class SelfTest
                 CheckCatWalk();
                 SaveCatMotionPreview(directory);
                 CheckCatPace();
-                CheckCatActionAnchor();
+                await CheckCatActionAnchor();
                 CheckCatPointer();
                 var iconBounds = await Task.Run(DesktopIcons.Read).WaitAsync(TimeSpan.FromSeconds(6));
                 Require(!ReferenceEquals(PetCursors.Open, System.Windows.Input.Cursors.Hand)
@@ -345,7 +345,7 @@ static class SelfTest
         Require(near > 0 && near < far && far < normal, "The cat failed to slow down as it approached a target");
     }
 
-    private static void CheckCatActionAnchor()
+    private static async Task CheckCatActionAnchor()
     {
         var window = new PetWindow(preview: true);
         window.SetAppearance(PetAppearances.Find("ginger-cat"));
@@ -415,6 +415,9 @@ static class SelfTest
             var close = window.PointToScreen(new Point(288 + 68, 219));
             window.AdvanceMotion(new System.Drawing.Point((int)close.X,(int)close.Y),43.5,1/30d);
             Require(pet.RunPhase < 0, "The cat kept sprinting next to the cursor");
+            // Allow the repositioned WPF test window to become an active input target.
+            window.Activate();
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             Require(pet.CaptureMouse(), "Could not capture the pet for a pickup");
             window.UpdatePickup(time + 1, true, default);
             Require(pet.IsBeingDragged, "Holding the captured cat failed to start its struggle");

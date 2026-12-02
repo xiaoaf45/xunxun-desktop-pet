@@ -236,7 +236,7 @@ sealed class PetArt : FrameworkElement
         if (Appearance is ISpritePetAppearance sprite)
         {
             double ahead = FacingLeft ? -.62 : .62;
-            var gaze = new Vector(ahead, .72 * glide - .35);
+            var gaze = new Vector(ahead, -.35 - .5 * glide);
             var look = new CatLook(gaze, gaze, seconds % 4.3 is > 2.8 and < 2.94 ? 2 : 0);
             sprite.DrawScene(dc, draw, new PetScene(Play.HighFive, Time, raised * Play.HighFive.Duration(),
                 default, PointerPose.None, FacingLeft, false, false, 0, 0, 0, look));
@@ -254,25 +254,47 @@ sealed class PetArt : FrameworkElement
             dc.Pop();
         }
         dc.PushTransform(new ScaleTransform(FacingLeft ? -1 : 1, 1, CanvasWidth / 2, 0));
-        // The folded keel touches the paw at touchdown. The wings settle independently.
-        double x = (CanvasWidth - 17) * (1 - glide) + Math.Min(CanvasWidth - 16, paw.X + 2) * glide;
-        x = Math.Min(CanvasWidth - 14, x + 12 * Math.Sin(t * Math.PI));
-        double y = 23 * (1 - glide) + (paw.Y - 7) * glide - 9 * Math.Sin(t * Math.PI);
-        double flutter = Math.Sin(seconds * 15) * (1 - glide);
+        DrawBalloon(dc, paw, seconds, glide);
+        dc.Pop();
+    }
+
+    private static readonly Geometry BalloonOutline = Geometry.Parse(
+        "M0,13 C-4,12 -12,5 -12,-4 C-12,-11 -7,-15 0,-15 C7,-15 12,-10 12,-4 C12,4 6,11 0,13 Z");
+    private static readonly RadialGradientBrush BalloonColor = CreateBalloonColor();
+    private static readonly Pen BalloonString = new(Brushes.SlateGray, 1.1);
+
+    private static RadialGradientBrush CreateBalloonColor()
+    {
+        var brush = new RadialGradientBrush
+        {
+            GradientOrigin = new Point(.30, .24), Center = new Point(.40, .37), RadiusX = .72, RadiusY = .72
+        };
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(255, 164, 145), 0));
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(249, 94, 92), .53));
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(193, 52, 75), 1));
+        brush.Freeze();
+        return brush;
+    }
+
+    private void DrawBalloon(DrawingContext dc, Point paw, double seconds, double raised)
+    {
+        double sway = Math.Sin(seconds * 1.9);
+        double x = Math.Clamp(paw.X + 24 + 3.2 * sway, 111, CanvasWidth - 14);
+        double y = Math.Max(17, paw.Y - 42 - 8 * raised + 1.7 * Math.Cos(seconds * 2.3));
+        var knot = new Point(x, y + 15);
+        var stringPath = new StreamGeometry();
+        using (var path = stringPath.Open())
+        {
+            path.BeginFigure(paw, false, false);
+            path.BezierTo(paw + new Vector(9, -5), knot + new Vector(-2 + 3 * sway, 14), knot, true, false);
+        }
+        dc.DrawGeometry(null, BalloonString, stringPath);
+        // Rotate around the knot so the string stays fastened while the balloon sways.
+        dc.PushTransform(new RotateTransform(5 * sway, knot.X, knot.Y));
         dc.PushTransform(new TranslateTransform(x, y));
-        double size = .60 + .25 * glide;
-        dc.PushTransform(new ScaleTransform(size, size));
-        dc.PushTransform(new RotateTransform(-14 * (1 - glide) + 4 * flutter));
-        draw.Shape(dc, "M-4,0 L-11,-16 L4,-5 L6,2 Z", "#F5B75F", "#895D46", .8);
-        draw.Shape(dc, "M-16,-5 L-11,-11 L-8,-10 L-4,-1 L2,1 L15,-6 L8,3 L1,6 L-6,2 L-10,-7 Z",
-            "#FFE4A4", "#795745", .95);
-        dc.PushTransform(new RotateTransform(22 * flutter + 2.5 * Math.Sin(seconds * 2.4) * glide, 0, 2));
-        draw.Shape(dc, "M-4,1 L10,-14 L7,0 L1,5 Z", "#FFF3CD", "#976F4A", .85);
-        draw.Shape(dc, "M-4,1 L10,-14 L1,3 Z", "#F5C979");
-        dc.Pop();
-        draw.Shape(dc, "M-10,-7 L-5,1 L1,6", null, "#BE8956", .65);
-        dc.Pop();
-        dc.Pop();
+        draw.Shape(dc, "M0,11 L-2,16 Q0,17 2,16 Z", "#CA495B");
+        dc.DrawGeometry(BalloonColor, null, BalloonOutline);
+        draw.Shape(dc, "M-8,-5 Q-8,-10 -4,-11", null, "#DFFFF3E9", 1.9);
         dc.Pop();
         dc.Pop();
     }
