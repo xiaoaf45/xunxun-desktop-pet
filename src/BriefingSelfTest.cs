@@ -146,7 +146,7 @@ static class BriefingSelfTest
             && !BriefingSchedule.Build(configured, reopened, now).Copy.Contains("新项目"),
             "B08 shown day or content deduplication did not survive restart");
 
-        var done = new Notice("Codex CLI", "done", Mood.Done, false, "test", 0, 0, 0);
+        var done = new Notice("Codex CLI", "done", Mood.Done, "test", 0, 0, 0);
         Require(TaskRecap.From([new(done, now), new(done, now.AddDays(-1)),
             new(done with { Mood = Mood.Approval }, now.AddDays(-1)),
             new(done with { Mood = Mood.Question }, now)], now) == new TaskRecap(1, 1, 1),

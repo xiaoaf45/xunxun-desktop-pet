@@ -37,8 +37,8 @@ interface ISpritePetAppearance
 
 static class PetAppearances
 {
-    public static PetAppearance Default { get; } = new CourierAppearance();
-    public static IReadOnlyList<PetAppearance> BuiltIn { get; } = [Default, new CatAppearance()];
+    public static PetAppearance Default { get; } = new CatAppearance();
+    public static IReadOnlyList<PetAppearance> BuiltIn { get; } = [Default, new CourierAppearance()];
 
     public static PetAppearance Find(string? id) =>
         BuiltIn.FirstOrDefault(appearance => string.Equals(appearance.Id, id, StringComparison.Ordinal)) ?? Default;

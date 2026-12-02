@@ -13,12 +13,12 @@ namespace XunXun;
 // Preserve values sent by older versions of the registered hook executable.
 enum Mood { Roam = 0, Approval = 2, Question = 3, Done = 4, Interrupted = 5, Ended = 6, PromptResolved = 7 }
 
-sealed record Notice(string Provider, string Session, Mood Mood, bool Demo,
+sealed record Notice(string Provider, string Session, Mood Mood,
     string Project, long Window, uint Pid, long Started, string? Link = null, string? Tool = null)
 {
-    public static Notice Sample(string provider, Mood mood) =>
-        new(provider, "sample", mood, true,
-            provider == "Claude Code" ? "组件文档" : "测试工作区", 0, 0, 0);
+    // Ignore legacy demonstration records when reading the inbox or receiving older hook messages.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Demo { get; init; }
 }
 
 static class TaskTarget
@@ -101,7 +101,7 @@ static class Relay
             long.TryParse(Environment.GetEnvironmentVariable("XUNXUN_HWND"), out long window);
             uint.TryParse(Environment.GetEnvironmentVariable("XUNXUN_PID"), out uint pid);
             long.TryParse(Environment.GetEnvironmentVariable("XUNXUN_STARTED"), out long started);
-            var item = new Notice(provider, session, mood, false, project, window, pid, started, Tool: tool);
+            var item = new Notice(provider, session, mood, project, window, pid, started, Tool: tool);
 
             using var pipe = new NamedPipeClientStream(".", pipeName ?? Name, PipeDirection.Out);
             pipe.Connect(300);

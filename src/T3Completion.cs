@@ -43,7 +43,7 @@ static class T3Completion
                 if (notified.TryGetValue(thread.ThreadId, out var last) && last == run) continue;
                 notified[thread.ThreadId] = run;
                 var title = string.IsNullOrWhiteSpace(thread.Title) ? "会话已完成" : thread.Title.Trim();
-                yield return new Notice(Provider, thread.ThreadId, Mood.Done, false,
+                yield return new Notice(Provider, thread.ThreadId, Mood.Done,
                     title.Length > 80 ? title[..80] : title, 0, 0, 0, thread.Link);
             }
             started ??= readStarted;

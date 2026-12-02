@@ -220,7 +220,7 @@ sealed class PetArt : FrameworkElement
                 null, "#FFBE91", 2.2);
         if (Activity == Play.None && PointerPose == PointerPose.Paw)
         {
-            var paw = VectorAppearance.RaisedPawOrigin + new Vector(-1, -5 + Math.Sin(Time * 7) * 3);
+            var paw = OfferedVectorPaw;
             DrawPaw(dc, paw.X, paw.Y, -15);
         }
         if (FacingLeft) dc.Pop();
@@ -426,6 +426,39 @@ sealed class PetArt : FrameworkElement
         }
     }
 
+    internal Play ClickAction(Point local, double scale)
+    {
+        if (Activity == Play.Nap) return Play.Wake;
+        if (HoldingNotice || Activity == Play.HighFive) return Play.None;
+        Point pad = HighFiveContact(0);
+        bool offered = PointerPose == PointerPose.Paw;
+        if (offered && Appearance is VectorPetAppearance)
+        {
+            pad = VectorPad(OfferedVectorPaw, -15);
+            if (FacingLeft) pad.X = CanvasWidth - pad.X;
+        }
+        if (Appearance is CatAppearance && !offered)
+        {
+            pad = TabbyMotion.Assets.Value.Paw(0);
+            if (FacingLeft) pad.X = CanvasWidth - pad.X;
+        }
+        if (Activity is (Play.None or Play.Pat or Play.Rub) && (offered || Appearance is CatAppearance)
+            && CatPointer.HitsPaw(local, pad, scale))
+            return Play.HighFive;
+        return OnHead(local) ? Play.Pat : Play.None;
+    }
+
+    internal bool CanRub(Point local) =>
+        Activity == Play.None && !HoldingNotice && !IsBeingDragged && OnHead(local);
+
+    private bool OnHead(Point local)
+    {
+        double x = FacingLeft ? CanvasWidth - local.X : local.X;
+        bool cat = Appearance is CatAppearance;
+        double dx = (x - (cat ? 81 : 75)) / 30, dy = (local.Y - (cat ? 44 : 57)) / 24;
+        return dx * dx + dy * dy <= 1;
+    }
+
     internal Point HighFiveContact(double elapsed)
     {
         double progress = Math.Clamp(elapsed / Play.HighFive.Duration(), 0, 1);
@@ -434,10 +467,16 @@ sealed class PetArt : FrameworkElement
     }
 
     private VectorPetAppearance VectorAppearance => (VectorPetAppearance)Appearance;
+    private Point OfferedVectorPaw => VectorAppearance.RaisedPawOrigin + new Vector(-1, -5 + Math.Sin(Time * 7) * 3);
 
     private Point VectorContact(double progress)
     {
         var (paw, angle) = HighFivePaw(Math.Sin(progress * Math.PI));
+        return VectorPad(paw, angle);
+    }
+
+    private Point VectorPad(Point paw, double angle)
+    {
         var rotation = Matrix.Identity;
         rotation.Rotate(angle);
         return paw + rotation.Transform(VectorAppearance.PawPad);

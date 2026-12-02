@@ -35,7 +35,6 @@ static class Program
         _ = T3Completion.Watch(item => window.Dispatcher.InvokeAsync(() => window.Receive(item)), shutdown.Token);
         app.Exit += (_, _) => shutdown.Cancel();
         window.Show();
-        if (Array.IndexOf(args, "--demo") >= 0) window.StartDemo();
         window.Dispatcher.InvokeAsync(() => HookRegistration.Offer(window),
             System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         return app.Run();

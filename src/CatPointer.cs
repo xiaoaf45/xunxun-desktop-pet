@@ -1,3 +1,4 @@
+using System;
 using System.Windows;
 
 namespace XunXun;
@@ -21,7 +22,11 @@ sealed class CatPointer
         return now < sniffUntil ? PointerPose.Sniff : PointerPose.None;
     }
 
-    public static bool HitsPaw(Point press, Point pad) => (press - pad).LengthSquared <= 13 * 13;
+    public static bool HitsPaw(Point press, Point pad, double scale = 1)
+    {
+        double radius = Math.Clamp(9 / scale, 15, 22);
+        return (press - pad).LengthSquared <= radius * radius;
+    }
 
     public void Reset()
     {

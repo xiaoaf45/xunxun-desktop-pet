@@ -43,39 +43,40 @@ static class SelfTest
                 CheckCatPace();
                 await CheckCatActionAnchor();
                 CheckCatPointer();
+                CheckChaseToy(window);
                 var iconBounds = await Task.Run(DesktopIcons.Read).WaitAsync(TimeSpan.FromSeconds(6));
                 Require(!ReferenceEquals(PetCursors.Open, System.Windows.Input.Cursors.Hand)
                     && !ReferenceEquals(PetCursors.Pressed, System.Windows.Input.Cursors.Hand)
                     && !ReferenceEquals(PetCursors.Open, PetCursors.Pressed), "Custom cursors did not load");
                 SavePreview(window, Path.Combine(directory, "xunxun-preview.png"));
-                window.Receive(Notice.Sample("Codex CLI", Mood.Interrupted));
+                window.Receive(FixtureNotice("Codex CLI", Mood.Interrupted));
+                window.SetAppearance(PetAppearances.Find("courier"));
                 SavePlayPreview(window, Path.Combine(directory, "xunxun-play.png"));
                 CheckPetAppearance(window, directory);
-                var t3Notice = new Notice(T3Completion.Provider, "test-thread", Mood.Done, false,
+                var t3Notice = new Notice(T3Completion.Provider, "test-thread", Mood.Done,
                     "T3 completion test", 0, 0, 0, "https://app.t3.codes/threads/test-env/test-thread");
                 window.Receive(t3Notice);
                 Require(window.Current == t3Notice && window.OpenButton.IsEnabled, "T3 completion card could not open its thread");
                 window.Receive(t3Notice with { Mood = Mood.Interrupted });
-                var prompt = new Notice("Claude Code", "prompt-resolved-test", Mood.Approval, false, "",
+                var prompt = new Notice("Claude Code", "prompt-resolved-test", Mood.Approval, "",
                     0, 0, 0, Tool: "Bash");
                 window.Receive(prompt);
                 window.Receive(prompt with { Mood = Mood.PromptResolved, Tool = "Read" });
                 Require(window.Current == prompt, "An unrelated tool cleared an approval reminder");
                 window.Receive(prompt with { Mood = Mood.PromptResolved });
                 Require(window.Current is null, "The completed tool left its approval reminder open");
-                var demo = Notice.Sample("Claude Code", Mood.Approval);
-                window.Receive(demo);
+                var target = new Window { Title = "XunXun self-test", Owner = window, Width = 180, Height = 80 };
+                target.Show();
+                target.Activate();
+                var handle = new WindowInteropHelper(target).Handle;
+                using var process = Process.GetCurrentProcess();
+                var live = FixtureNotice("Claude Code", Mood.Approval) with { Window = handle.ToInt64(),
+                    Pid = (uint)process.Id, Started = process.StartTime.ToUniversalTime().Ticks };
+                window.Receive(live);
                 window.StartPlay(Play.Nap);
                 window.StartPlay(Play.Nap);
                 Require(window.CurrentPlay == Play.Wake, "Sleep control did not wake the pet");
-                Require(window.Current == demo && window.OpenButton.IsEnabled, "Approval action missing");
-                window.OpenButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                Require(window.Current is null, "Jumping to the demo left its reminder visible");
-                var handle = window.DemoHandle("Claude Code");
-                Require(handle != IntPtr.Zero && WindowsNative.IsWindowVisible(handle), "Demo target did not open");
-                var process = Process.GetCurrentProcess();
-                var live = demo with { Demo = false, Window = handle.ToInt64(), Pid = (uint)process.Id,
-                    Started = process.StartTime.ToUniversalTime().Ticks };
+                Require(window.Current == live && window.OpenButton.IsEnabled, "Approval action missing");
                 Require(!WindowsNative.BringForward(live with { Pid = live.Pid + 1 }), "Mismatched window owner accepted");
                 await Task.Delay(250);
                 bool activated = WindowsNative.GetForegroundWindow() == handle || WindowsNative.BringForward(live);
@@ -87,6 +88,7 @@ static class SelfTest
                     window.OpenButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                     Require(window.Current is null, "Jumping to the bound task left its reminder visible");
                 }
+                target.Close();
                 var stale = live with { Pid = live.Pid + 1 };
                 window.Receive(stale);
                 window.OpenButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
@@ -314,7 +316,60 @@ static class SelfTest
         Require(CatPointer.HitsPaw(new Point(98, 69), new Point(99, 69))
             && !CatPointer.HitsPaw(new Point(90, 20), new Point(99, 69)),
             "A click on the cat's head would trigger a high five instead of petting");
+        var pet = new PetArt();
+        foreach (var skin in PetAppearances.BuiltIn)
+        foreach (bool left in new[] { false, true })
+        {
+            pet.Appearance = skin;
+            pet.FacingLeft = left;
+            pet.Activity = Play.None;
+            pet.PointerPose = PointerPose.Paw;
+            var pad = pet.HighFiveContact(0);
+            var head = new Point(left ? 56 : 80, 49);
+            Require(pet.ClickAction(pad + new Vector(12, 0), .7) == Play.HighFive && !pet.CanRub(pad),
+                "Reaching for the offered paw triggered a head stroke");
+            Require(pet.ClickAction(head, .7) == Play.Pat && pet.CanRub(head), "Head gestures lost their hit area");
+            if (skin is CatAppearance)
+            {
+                pet.Activity = Play.Rub;
+                pet.PointerPose = PointerPose.None;
+                var foot = TabbyMotion.Assets.Value.Paw(0);
+                if (left) foot.X = PetArt.CanvasWidth - foot.X;
+                Require(pet.ClickAction(foot, .35) == Play.HighFive, "An ongoing rub swallowed a deliberate paw tap");
+            }
+            pet.Activity = Play.HighFive;
+            Require(!pet.CanRub(head) && pet.ClickAction(head, .7) == Play.None,
+                "A head gesture interrupted the high five");
+        }
     }
+
+    private static void CheckChaseToy(Window owner)
+    {
+        Require(PetCursors.Yarn != System.Windows.Input.Cursors.Arrow, "Yarn cursor did not load");
+        var active = WindowsNative.GetForegroundWindow();
+        var screen = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
+        var toy = new ChaseToy(owner);
+        try
+        {
+            toy.Follow(new System.Drawing.Point(screen.Right - 2, screen.Bottom - 2), screen);
+            var corner = toy.PointToScreen(default);
+            var end = toy.PointToScreen(new Point(toy.ActualWidth, toy.ActualHeight));
+            Require(toy.IsVisible && !toy.IsHitTestVisible && !toy.IsActive && WindowsNative.GetForegroundWindow() == active,
+                "The cursor toy took focus");
+            Require(Math.Abs(end.X - screen.Right) < 25 && Math.Abs(end.Y - screen.Bottom) < 25 &&
+                corner.X >= screen.Left && corner.Y >= screen.Top, "The toy did not follow the pointer to the screen edge");
+            var pixel = toy.PointToScreen(new Point(10, 10));
+            var hotspot = new System.Drawing.Point((int)pixel.X, (int)pixel.Y);
+            var hit = WindowFromPoint(hotspot);
+            Require(hit != new WindowInteropHelper(toy).Handle, "The yarn intercepted native hit testing");
+            toy.Hide();
+            Require(!toy.IsVisible && hit == WindowFromPoint(hotspot), "The toy changed the underlying click target");
+        }
+        finally { toy.Close(); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(System.Drawing.Point point);
 
     private static void CheckCatPace()
     {
@@ -431,10 +486,11 @@ static class SelfTest
     {
         var appFile = Path.Combine(directory, $"pet-appearance-{Guid.NewGuid():N}.json");
         var cat = PetAppearances.Find("ginger-cat");
-        Require(cat != PetAppearances.Default && PetAppearancePreferences.Load(appFile) == PetAppearances.Default,
+        var rabbit = PetAppearances.Find("courier");
+        Require(cat is CatAppearance && cat == PetAppearances.Default && PetAppearancePreferences.Load(appFile) == PetAppearances.Default,
             "First launch did not select the default appearance");
-        PetAppearancePreferences.Save(appFile, cat);
-        Require(PetAppearancePreferences.Load(appFile) == cat, "The selected appearance was not restored");
+        PetAppearancePreferences.Save(appFile, rabbit);
+        Require(PetAppearancePreferences.Load(appFile) == rabbit, "The selected appearance was not restored");
         File.WriteAllText(appFile, """{"Id":"unknown-appearance"}""");
         Require(PetAppearancePreferences.Load(appFile) == PetAppearances.Default, "Unknown appearance did not fall back");
         File.WriteAllText(appFile, "{malformed");
@@ -442,6 +498,7 @@ static class SelfTest
 
         var pet = ((System.Windows.Controls.Canvas)window.Surface).Children.OfType<PetArt>().Single();
         var menu = pet.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>().Single(item => Equals(item.Header, "切换形象"));
+        window.SetAppearance(rabbit);
         var selectCat = menu.Items.OfType<System.Windows.Controls.MenuItem>().Single(item => item.Tag == cat);
         var position = window.ScreenAnchor;
         window.StartPlay(Play.Drink);
@@ -457,11 +514,11 @@ static class SelfTest
             "The scaled paw lost its screen contact point");
         window.ResizePet(DesktopRoam.CompactScale, 1);
         Require(scale.ScaleX == .35 && scale.ScaleY == .35, "The compact cat lost its size ratio");
-        window.SetAppearance(PetAppearances.Default);
+        window.SetAppearance(rabbit);
         Require(scale.ScaleX == DesktopRoam.CompactScale, "Switching skins lost the current terrain scale");
         window.ResizePet(1, 1);
         Require(scale.ScaleX == 1 && scale.ScaleY == 1, "The rabbit inherited the cat's size");
-        Require(pet.Appearance == PetAppearances.Default, "Switching back did not restore the original appearance");
+        Require(pet.Appearance == rabbit, "Switching back did not restore the original appearance");
     }
 
     private static void CheckRoaming()
@@ -631,14 +688,14 @@ static class SelfTest
         string file = Path.Combine(directory, $"inbox-fixture-{Guid.NewGuid():N}.json");
         var inbox = new TaskInbox(file);
         var now = DateTimeOffset.UtcNow;
-        var approval = new Notice("Claude Code", "approval", Mood.Approval, false, "项目", 0, 0, 0, Tool: "Bash");
+        var approval = new Notice("Claude Code", "approval", Mood.Approval, "项目", 0, 0, 0, Tool: "Bash");
         var question = approval with { Session = "question", Mood = Mood.Question, Tool = "AskUserQuestion" };
         var done = approval with { Provider = T3Completion.Provider, Session = "done", Mood = Mood.Done,
             Link = "https://app.t3.codes/threads/test-env/done" };
         inbox.Observe(done, now);
         inbox.Observe(approval, now.AddSeconds(1));
         inbox.Observe(question, now.AddSeconds(2));
-        inbox.Observe(Notice.Sample("Codex CLI", Mood.Done), now.AddSeconds(3));
+        inbox.Observe(FixtureNotice("Codex CLI", Mood.Done) with { Demo = true }, now.AddSeconds(3));
         inbox = new TaskInbox(file);
         Require(inbox.Entries.Select(row => row.Item).SequenceEqual([approval, question, done]),
             "Inbox lost records, included a demo, or put completed work ahead of pending prompts");
@@ -672,9 +729,11 @@ static class SelfTest
                 window.PlaceAnchor(new Point(seam - 125 * direction, y), time);
                 await System.Windows.Threading.Dispatcher.Yield();
                 window.AdvanceMotion(new System.Drawing.Point(seam - 310 * direction, y), time + 0.9, 0);
-                var target = new System.Drawing.Point(seam + 70 * direction, y);
-                for (int tick = 0; tick < 53; tick++)
+                // Keep the pointer moving while the cat accelerates, turns or passes icons at half scale.
+                for (int tick = 0; tick < 135 && (window.ScreenAnchor.X - seam) * direction < 20; tick++)
                 {
+                    int reach = 70 + (int)(12 * Math.Sin(tick * .31));
+                    var target = new System.Drawing.Point(seam + reach * direction, y);
                     window.AdvanceMotion(target, time + 1.02 + tick / 30d, 1 / 30d);
                     await System.Windows.Threading.Dispatcher.Yield();
                 }
@@ -881,6 +940,9 @@ static class SelfTest
             "Two panels that fit beside each other were stacked");
     }
 
+    private static Notice FixtureNotice(string provider, Mood mood) =>
+        new(provider, "self-test", mood, "测试工作区", 0, 0, 0);
+
     private static void SavePreview(PetWindow window, string path)
     {
         const int width = 1172;
@@ -899,8 +961,8 @@ static class SelfTest
                 dc.DrawRoundedRectangle(PetWindow.ColorBrush("#30304B"), null,
                     new Rect(x, 72, 368, 304), 20, 20);
                 PreviewText(dc, names[i], 13, "#E1DDF3", x + 17, 87);
-                if (i > 0) window.Receive(Notice.Sample("Claude Code", Mood.Interrupted));
-                window.Receive(Notice.Sample(i == 0 ? "Claude Code" : "Codex CLI", moods[i]));
+                if (i > 0) window.Receive(FixtureNotice("Claude Code", Mood.Interrupted));
+                window.Receive(FixtureNotice(i == 0 ? "Claude Code" : "Codex CLI", moods[i]));
                 window.PreviewPose(0.34 + i * 0.11);
                 window.Surface.UpdateLayout();
                 var frame = new RenderTargetBitmap(364, 268, 96, 96, PixelFormats.Pbgra32);
@@ -939,7 +1001,8 @@ static class SelfTest
                 (Play.None, 0.0, PointerPose.None, new RoamPose(RoamTrick.Kick, 0.48), false, "踢球")
             };
             if (includeReminderPoses)
-                actions = [(Play.None, 0, PointerPose.None, default(RoamPose), false, "待机"), .. actions,
+                actions = [(Play.None, 0, PointerPose.None, default(RoamPose), false, "待机"),
+                    .. actions.Where(action => action.Item4.Trick != RoamTrick.Hop),
                     (Play.Wake, 0.34, PointerPose.None, default(RoamPose), false, "睡醒"),
                     (Play.Drink, 0.9, PointerPose.None, default(RoamPose), false, "喝水"),
                     (Play.Stretch, 0.9, PointerPose.None, default(RoamPose), false, "伸懒腰"),

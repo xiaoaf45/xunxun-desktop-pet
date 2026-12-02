@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -26,8 +25,7 @@ sealed class PetWindow : Window
         public ReminderPopup? Popup { get; set; }
     }
 
-    private readonly Dictionary<(string, string, bool), TaskAlert> sessions = [];
-    private readonly Dictionary<string, Window> demoWindows = new();
+    private readonly Dictionary<(string, string), TaskAlert> sessions = [];
     private readonly PetArt pet = new();
     private readonly string? appearanceFile;
     private readonly DesktopRoam roam = new();
@@ -47,7 +45,6 @@ sealed class PetWindow : Window
     private readonly Button danceButton;
     private readonly Button napButton;
     private readonly DispatcherTimer animation;
-    private readonly DispatcherTimer firstDemo;
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly Forms.NotifyIcon? tray;
     private readonly System.Drawing.Icon? trayImage;
@@ -78,13 +75,13 @@ sealed class PetWindow : Window
     private Vector dragOffset;
     private Play pressAction;
     private HighFivePointer? highFivePointer;
+    private ChaseToy? chaseToy;
     private bool dragging;
     private double pressedSince;
     private readonly CatAttention attention = new();
     private bool chasingFast;
     private double runTravel;
     private const double RunStride = 136 / 5.65 * .828 * 2.85;
-    private int demoStage;
     private DateTime cleanupAt;
 
     public FrameworkElement Surface { get; }
@@ -182,7 +179,6 @@ sealed class PetWindow : Window
         AddMenu(menu, "任务收件箱", OpenInbox);
         AddMenu(menu, "每日简报", () => briefing?.Show());
         AddMenu(menu, "喝水和起身提醒", () => wellness?.ShowSettings());
-        AddMenu(menu, "播放提醒演示", StartDemo);
         AddMenu(menu, "设置任务提醒", () => HookRegistration.Offer(this, manual: true));
         var mute = new MenuItem { Header = "免打扰", IsCheckable = true };
         mute.Click += (_, _) => SetQuiet(mute.IsChecked);
@@ -203,8 +199,10 @@ sealed class PetWindow : Window
         playTray.MouseLeave += (_, _) => OfferPlayBriefly();
         pet.MouseLeftButtonDown += (_, eventArgs) =>
         {
+            var intent = pet.ClickAction(eventArgs.GetPosition(pet), petScale.ScaleX);
+            if (pet.Activity == Play.HighFive && eventArgs.ClickCount > 1) return;
             ReleaseHighFivePointer();
-            if (eventArgs.ClickCount == 2)
+            if (eventArgs.ClickCount == 2 && intent != Play.HighFive)
             {
                 eventArgs.Handled = true;
                 OpenLauncher();
@@ -213,10 +211,8 @@ sealed class PetWindow : Window
             pressedSince = clock.Elapsed.TotalSeconds;
             press = eventArgs.GetPosition(this);
             dragOffset = PointToScreen(press) - PointToScreen(new Point());
-            bool highFive = pet.PointerPose == PointerPose.Paw
-                && (pet.Appearance is not ISpritePetAppearance
-                    || CatPointer.HitsPaw(eventArgs.GetPosition(pet), pet.HighFiveContact(0)));
-            pressAction = pet.Activity == Play.Nap ? Play.Wake : highFive ? Play.HighFive : Play.Pat;
+            pressAction = intent;
+            strokes = 0;
             dragging = false;
             pet.CaptureMouse();
             pet.Cursor = PetCursors.Pressed;
@@ -226,7 +222,7 @@ sealed class PetWindow : Window
             var position = eventArgs.GetPosition(pet);
             if (eventArgs.LeftButton == MouseButtonState.Released)
             {
-                CheckRub(position.X);
+                CheckRub(position);
                 return;
             }
             if (!pet.IsMouseCaptured) return;
@@ -243,7 +239,7 @@ sealed class PetWindow : Window
             bool dragged = dragging;
             pet.ReleaseMouseCapture();
             pet.Cursor = PetCursors.Open;
-            if (!pickedUp || dragged) return;
+            if (!pickedUp || dragged || pressAction == Play.None) return;
             StartPlay(pressAction);
             if (pressAction == Play.HighFive)
             {
@@ -272,13 +268,11 @@ sealed class PetWindow : Window
         animation = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
         animation.Tick += (_, _) => Animate();
         if (!preview) animation.Start();
-        firstDemo = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.2) };
-        firstDemo.Tick += (_, _) => { firstDemo.Stop(); DemoTo(1); };
         Closed += (_, _) =>
         {
             closed = true;
+            chaseToy?.Close();
             animation.Stop();
-            firstDemo.Stop();
             if (tray is not null) { tray.Visible = false; tray.Dispose(); }
             trayImage?.Dispose();
             wellness?.Dispose();
@@ -318,7 +312,6 @@ sealed class PetWindow : Window
         menu.Items.Add("任务收件箱", null, (_, _) => OpenInbox());
         menu.Items.Add("每日简报", null, (_, _) => briefing?.Show());
         menu.Items.Add("喝水和起身提醒", null, (_, _) => wellness?.ShowSettings());
-        menu.Items.Add("播放提醒演示", null, (_, _) => StartDemo());
         menu.Items.Add("设置任务提醒", null, (_, _) => HookRegistration.Offer(this, manual: true));
         var mute = new Forms.ToolStripMenuItem("免打扰") { CheckOnClick = true };
         mute.CheckedChanged += (_, _) => SetQuiet(mute.Checked);
@@ -435,21 +428,15 @@ sealed class PetWindow : Window
             _ => ("已完成", "这一轮工作结束了", "#8FE5CD")
         };
         card.View.SetAccent(accent);
-        card.View.Category.Text = $"{tag}  ·  {item.Provider}" + (item.Demo ? "  ·  演示" : "");
+        card.View.Category.Text = $"{tag}  ·  {item.Provider}";
         card.View.Heading.Text = title;
-        card.View.Detail.Text = item.Demo ? item.Mood switch
-        {
-            Mood.Approval => "组件文档 · 等待确认是否运行检查",
-            Mood.Question => "测试工作区 · 请选择要验证的范围",
-            _ => "测试工作区 · 可以回去查看结果"
-        } : string.IsNullOrEmpty(item.Project) ? "从已接入会话收到的提醒" : item.Project;
+        card.View.Detail.Text = string.IsNullOrEmpty(item.Project) ? "从已接入会话收到的提醒" : item.Project;
         bool t3 = item.Provider == T3Completion.Provider;
-        bool linked = item.Demo || TaskTarget.Available(item);
+        bool linked = TaskTarget.Available(item);
         card.Open.IsEnabled = linked;
         card.Open.Background = ColorBrush(linked ? "#9AE9CE" : "#39304C");
         card.Open.Foreground = ColorBrush(linked ? "#192C27" : "#E9E4F3");
-        card.Open.Content = item.Demo ? "回到任务  ↗"
-            : t3 && linked ? "回到 T3 Code  ↗" : linked ? "切到任务窗口  ↗" : "未绑定窗口";
+        card.Open.Content = t3 && linked ? "回到 T3 Code  ↗" : linked ? "切到任务窗口  ↗" : "未绑定窗口";
     }
 
     internal bool HasReminderSpace => !quiet && reminders.HasSpace;
@@ -494,7 +481,8 @@ sealed class PetWindow : Window
         if (dragging || !pressed || !pet.IsMouseCaptured) return;
         bool moved = Math.Abs(shift.X) >= SystemParameters.MinimumHorizontalDragDistance
                   || Math.Abs(shift.Y) >= SystemParameters.MinimumVerticalDragDistance;
-        bool held = pet.Appearance is ISpritePetAppearance && elapsed - pressedSince >= .32;
+        bool held = pressAction != Play.HighFive && pet.Appearance is ISpritePetAppearance && elapsed - pressedSince >= .32;
+        if (pressAction == Play.HighFive && shift.Length < 10) moved = false;
         if (!moved && !held) return;
         dragging = true;
         StartPlay(Play.None);
@@ -521,8 +509,7 @@ sealed class PetWindow : Window
         pet.InvalidateVisual();
         if (DateTime.UtcNow < cleanupAt) return;
         cleanupAt = DateTime.UtcNow.AddSeconds(30);
-        var expired = sessions.Where(pair => !pair.Value.Item.Demo
-            && DateTime.UtcNow - pair.Value.Seen > TimeSpan.FromHours(2))
+        var expired = sessions.Where(pair => DateTime.UtcNow - pair.Value.Seen > TimeSpan.FromHours(2))
             .Select(pair => pair.Value).ToArray();
         foreach (var alert in expired) RemoveTask(alert);
         if (expired.Length != 0) RefreshTasks();
@@ -545,6 +532,7 @@ sealed class PetWindow : Window
         pet.HoldingNotice = reminders.HasVisible;
         if (pet.HoldingNotice)
         {
+            HideChaseToy();
             pet.Walking = false;
             pet.AdvanceWalk(default);
             pet.RoamPose = roamTricks.Update(elapsed, false);
@@ -655,6 +643,21 @@ sealed class PetWindow : Window
         bool canRoam = pet.Activity == Play.None
             && !pet.IsMouseCaptured && !dragging && !pet.IsMouseOver && !playTray.IsMouseOver;
         bool cat = pet.Appearance is ISpritePetAppearance;
+        if (following && canRoam && Forms.Control.MouseButtons == Forms.MouseButtons.None
+            && pet.ContextMenu?.IsOpen != true)
+        {
+            if (Surface.IsMouseOver)
+            {
+                if (chaseToy?.IsVisible == true) chaseToy.Hide();
+                Surface.Cursor = PetCursors.Yarn;
+            }
+            else
+            {
+                Surface.Cursor = null;
+                (chaseToy ??= new ChaseToy(this)).Follow(cursor, pointerScreen.WorkingArea);
+            }
+        }
+        else HideChaseToy();
         pet.RoamPose = roamTricks.Update(elapsed, canRoam && !following, allowHop: !cat);
         if (cat)
         {
@@ -717,8 +720,21 @@ sealed class PetWindow : Window
         Canvas.SetTop(playTray, 263 - (1 - scale) * 39);
     }
 
-    private void CheckRub(double mouseX)
+    private void HideChaseToy()
     {
+        if (chaseToy?.IsVisible == true) chaseToy.Hide();
+        if (Surface.Cursor != null) Surface.Cursor = null;
+    }
+
+    private void CheckRub(Point position)
+    {
+        double mouseX = position.X;
+        if (!pet.CanRub(position))
+        {
+            strokeX = mouseX;
+            strokes = strokeDirection = 0;
+            return;
+        }
         double delta = mouseX - strokeX;
         if (Math.Abs(delta) < 13) return;
         strokeX = mouseX;
@@ -728,7 +744,7 @@ sealed class PetWindow : Window
         int direction = Math.Sign(delta);
         if (strokeDirection != direction) strokes++;
         strokeDirection = direction;
-        if (strokes < 3 || pet.Activity != Play.None) return;
+        if (strokes < 3) return;
         strokes = 0;
         StartPlay(Play.Rub);
     }
@@ -762,20 +778,7 @@ sealed class PetWindow : Window
         if (!dragging) StartPlay(activity);
     }
 
-    public void StartDemo()
-    {
-        ClearDemoAlerts();
-        foreach (var window in demoWindows.Values.ToArray()) window.Close();
-        SetQuiet(false);
-        demoStage = 0;
-        var work = SystemParameters.WorkArea;
-        Left = work.Right - Width - 26;
-        Top = work.Bottom - Height - 13;
-        firstDemo.Stop();
-        firstDemo.Start();
-    }
-
-    private static (string, string, bool) NoticeKey(Notice item) => (item.Provider, item.Session, item.Demo);
+    private static (string, string) NoticeKey(Notice item) => (item.Provider, item.Session);
 
     private void RemoveTask(TaskAlert alert)
     {
@@ -783,77 +786,18 @@ sealed class PetWindow : Window
         alert.Popup?.Close();
     }
 
-    private void Dismiss(TaskAlert alert, bool advanceDemo = true)
+    private void Dismiss(TaskAlert alert)
     {
         if (sessions.GetValueOrDefault(NoticeKey(alert.Item)) != alert) return;
         RemoveTask(alert);
-        if (alert.Item.Demo && advanceDemo) DemoTo(demoStage + 1);
-        else RefreshTasks();
-    }
-
-    private void ClearDemoAlerts()
-    {
-        foreach (var alert in sessions.Values.Where(alert => alert.Item.Demo).ToArray()) RemoveTask(alert);
-    }
-
-    private void DemoTo(int stage)
-    {
-        demoStage = stage;
-        ClearDemoAlerts();
-        switch (stage)
-        {
-            case 1: Receive(Notice.Sample("Claude Code", Mood.Approval)); break;
-            case 2: Receive(Notice.Sample("Codex CLI", Mood.Question)); break;
-            case 3: Receive(Notice.Sample("Codex CLI", Mood.Done)); break;
-            default: RefreshTasks(); break;
-        }
+        RefreshTasks();
     }
 
     private void Jump(TaskAlert alert, TaskCard card)
     {
-        var item = alert.Item;
-        if (!item.Demo)
-        {
-            if (TaskTarget.TryOpen(item, out var reason)) Dismiss(alert);
-            else card.View.Detail.Text = reason;
-            return;
-        }
-
-        if (demoWindows.TryGetValue(item.Provider, out var old)) old.Close();
-        var target = new Window
-        {
-            Title = $"巡巡演示 · {item.Provider}", Width = 480, Height = 305,
-            ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterScreen,
-            Background = ColorBrush("#23233C"), FontFamily = FontFamily
-        };
-        var layout = new StackPanel { Margin = new Thickness(28, 24, 28, 16) };
-        layout.Children.Add(Label(item.Provider + "  ·  模拟任务窗口", 13, "#8FF2D0", true));
-        var title = Label(card.View.Heading.Text, 26, "#FEF8EC", true);
-        title.Margin = new Thickness(0, 14, 0, 6);
-        layout.Children.Add(title);
-        layout.Children.Add(Label(card.View.Detail.Text, 14, "#CECEE1"));
-        var explain = Label("你已从巡巡的提醒切换到这个演示窗口。", 13, "#CECEE1");
-        explain.Margin = new Thickness(0, 14, 0, 17);
-        layout.Children.Add(explain);
-        int stage = demoStage;
-        var action = Action(item.Mood == Mood.Done ? "结束演示" : "下一段演示  →", true);
-        action.HorizontalAlignment = HorizontalAlignment.Left;
-        action.Click += (_, _) =>
-        {
-            target.Close();
-            if (demoStage == stage) DemoTo(stage + 1);
-        };
-        layout.Children.Add(action);
-        target.Content = layout;
-        demoWindows[item.Provider] = target;
-        target.Closed += (_, _) => demoWindows.Remove(item.Provider);
-        target.Show();
-        target.Activate();
-        Dismiss(alert, advanceDemo: false);
+        if (TaskTarget.TryOpen(alert.Item, out var reason)) Dismiss(alert);
+        else card.View.Detail.Text = reason;
     }
-
-    public IntPtr DemoHandle(string provider) => demoWindows.TryGetValue(provider, out var window)
-        ? new WindowInteropHelper(window).Handle : IntPtr.Zero;
 
     public void PreviewPose(double time, double playTime = 0, PointerPose pointer = PointerPose.None,
         RoamPose performance = default, bool grabbed = false)

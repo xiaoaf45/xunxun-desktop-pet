@@ -12,7 +12,7 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
         return x * x * (3 - 2 * x);
     }
 
-    private static double RaisedPaw(double p) => .33 + .67 * Ease(p / .34) * Ease((1 - p) / .28);
+    private static double RaisedPaw(double p) => .56 + .44 * Ease(p / .34) * Ease((1 - p) / .28);
     public Point HighFiveContact(double progress) => TabbyMotion.Assets.Value.Paw(RaisedPaw(progress));
 
     private readonly record struct Pose(string Clip, double Phase = 0, bool Loop = false, double Lift = 0);
@@ -56,7 +56,7 @@ sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePet
         var pose = SelectPose(state);
         if (state.FacingLeft) dc.PushTransform(new ScaleTransform(-1, 1, PetArt.CanvasWidth / 2, 0));
         if (!state.Dragging)
-            draw.Oval(dc, 67, 108, 34 + pose.Lift * .48, 3.1, "#26262541");
+            draw.Oval(dc, 67, 108, 34, 3.1, "#26262541");
         bool breathing = pose.Clip == "Stand" || (pose.Clip == "Rest" && pose.Phase >= .99);
         if (breathing)
             dc.PushTransform(new ScaleTransform(1, 1 + .005 * Math.Sin(state.Time * 2.6), 67, 108));
