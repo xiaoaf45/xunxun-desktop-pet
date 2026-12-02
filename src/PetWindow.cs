@@ -14,7 +14,7 @@ using Forms = System.Windows.Forms;
 
 namespace XunXun;
 
-sealed class PetWindow : Window
+sealed partial class PetWindow : Window
 {
     private sealed record TaskCard(ReminderView View, Button Open);
     private sealed class TaskAlert(Notice item)
@@ -175,6 +175,9 @@ sealed class PetWindow : Window
                 choice.IsChecked = choice.Tag == pet.Appearance;
         };
         menu.Items.Add(appearances);
+        AddMenu(menu, "躲猫猫", ToggleBoxes);
+        var leave = AddMenu(menu, "离开窗沿", () => LeaveLedge(clock.Elapsed.TotalSeconds));
+        menu.Opened += (_, _) => leave.Visibility = IsPerched ? Visibility.Visible : Visibility.Collapsed;
         AddMenu(menu, "启动 Claude / Codex", OpenLauncher);
         AddMenu(menu, "任务收件箱", OpenInbox);
         AddMenu(menu, "每日简报", () => briefing?.Show());
@@ -239,7 +242,12 @@ sealed class PetWindow : Window
             bool dragged = dragging;
             pet.ReleaseMouseCapture();
             pet.Cursor = PetCursors.Open;
-            if (!pickedUp || dragged || pressAction == Play.None) return;
+            if (pickedUp && dragged)
+            {
+                AttachAt(Forms.Cursor.Position, clock.Elapsed.TotalSeconds);
+                return;
+            }
+            if (!pickedUp || pressAction == Play.None) return;
             StartPlay(pressAction);
             if (pressAction == Play.HighFive)
             {
@@ -271,6 +279,7 @@ sealed class PetWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
+            EndBoxes();
             chaseToy?.Close();
             animation.Stop();
             if (tray is not null) { tray.Visible = false; tray.Dispose(); }
@@ -308,6 +317,13 @@ sealed class PetWindow : Window
                 choice.Checked = choice.Tag == pet.Appearance;
         };
         menu.Items.Add(appearances);
+        var hideAndSeek = menu.Items.Add("躲猫猫", null, (_, _) => ToggleBoxes());
+        var leave = menu.Items.Add("离开窗沿", null, (_, _) => LeaveLedge(clock.Elapsed.TotalSeconds));
+        menu.Opening += (_, _) =>
+        {
+            hideAndSeek.Text = boxes is null ? "躲猫猫" : "结束躲猫猫";
+            leave.Visible = IsPerched;
+        };
         menu.Items.Add("启动 Claude / Codex", null, (_, _) => OpenLauncher());
         menu.Items.Add("任务收件箱", null, (_, _) => OpenInbox());
         menu.Items.Add("每日简报", null, (_, _) => briefing?.Show());
@@ -330,6 +346,8 @@ sealed class PetWindow : Window
     internal void SetAppearance(PetAppearance appearance)
     {
         if (pet.Appearance == appearance) return;
+        EndBoxes();
+        LeaveLedge(clock.Elapsed.TotalSeconds);
         ReleaseHighFivePointer();
         pet.Appearance = appearance;
         ApplyPetScale();
@@ -441,8 +459,12 @@ sealed class PetWindow : Window
 
     internal bool HasReminderSpace => !quiet && reminders.HasSpace;
 
-    internal ReminderPopup? TryShowReminder(string title, ReminderView view, System.Action? expired = null) =>
-        quiet ? null : reminders.TryShow("巡巡 · " + title, view, expired);
+    internal ReminderPopup? TryShowReminder(string title, ReminderView view, System.Action? expired = null)
+    {
+        if (quiet) return null;
+        EndBoxes();
+        return reminders.TryShow("巡巡 · " + title, view, expired);
+    }
 
     internal Rect ReminderWorkArea()
     {
@@ -485,6 +507,7 @@ sealed class PetWindow : Window
         if (pressAction == Play.HighFive && shift.Length < 10) moved = false;
         if (!moved && !held) return;
         dragging = true;
+        LeaveLedge(elapsed);
         StartPlay(Play.None);
         pet.IsBeingDragged = true;
         pet.RoamPose = default;
@@ -543,6 +566,12 @@ sealed class PetWindow : Window
             catPace.Stop();
             return;
         }
+        if (boxes is { } game)
+        {
+            game.Advance(Math.Max(0,elapsed-boxesStarted));
+            return;
+        }
+        if (FollowLedge(elapsed)) return;
         var point = ScreenAnchor;
         var screen = Forms.Screen.FromPoint(new System.Drawing.Point((int)point.X, (int)point.Y));
         UpdateDesktop(elapsed, screen);
@@ -751,6 +780,7 @@ sealed class PetWindow : Window
 
     private void RevealPlay()
     {
+        if (ledge is not null || boxes is not null) return;
         playTray.Visibility = Visibility.Visible;
         OfferPlayBriefly();
     }
@@ -761,6 +791,7 @@ sealed class PetWindow : Window
 
     internal void StartPlay(Play activity)
     {
+        EndBoxes();
         ReleaseHighFivePointer();
         chasingFast = false;
         runTravel = 0;
@@ -811,11 +842,12 @@ sealed class PetWindow : Window
         pet.InvalidateVisual();
     }
 
-    private static void AddMenu(ItemsControl menu, string title, System.Action callback)
+    private static MenuItem AddMenu(ItemsControl menu, string title, System.Action callback)
     {
         var item = new MenuItem { Header = title };
         item.Click += (_, _) => callback();
         menu.Items.Add(item);
+        return item;
     }
 
     internal static SolidColorBrush ColorBrush(string value) => new((Color)ColorConverter.ConvertFromString(value));

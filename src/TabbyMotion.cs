@@ -10,7 +10,8 @@ namespace XunXun;
 // Every cell uses the same portrait camera and floor. Paw targets were projected by that camera.
 sealed class TabbyMotion
 {
-    private sealed record Manifest(Dictionary<string, int[]> Clips, double[][] Paw, double Stride, double[][] RunNeck);
+    private sealed record Manifest(Dictionary<string, int[]> Clips, double[][] Paw, double Stride,
+        double[][] RunNeck, double[][] LedgePads);
     private readonly Manifest manifest;
     private readonly BitmapSource[] frames;
     internal static readonly Lazy<TabbyMotion> Assets = new(() => new TabbyMotion());
@@ -54,5 +55,12 @@ sealed class TabbyMotion
     {
         var target = manifest.Paw[Index(manifest.Paw.Length, phase, false)];
         return new Point(target[0], target[1]);
+    }
+
+    internal Point LedgePad(double phase)
+    {
+        var pads = manifest.LedgePads;
+        var v = phase >= 1 ? pads[^1] : pads[Index(pads.Length - 1, phase, false)];
+        return new Point(v[0], v[1]);
     }
 }

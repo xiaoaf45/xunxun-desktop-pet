@@ -25,6 +25,7 @@ static class SelfTest
         {
             try
             {
+                await CompanionSelfTest.Check(directory);
                 await CheckRelay();
                 CheckHookRegistration(directory);
                 CheckRoaming();
@@ -41,7 +42,7 @@ static class SelfTest
                 CheckCatWalk();
                 SaveCatMotionPreview(directory);
                 CheckCatPace();
-                await CheckCatActionAnchor();
+                bool captured = await CheckCatActionAnchor();
                 CheckCatPointer();
                 CheckChaseToy(window);
                 var iconBounds = await Task.Run(DesktopIcons.Read).WaitAsync(TimeSpan.FromSeconds(6));
@@ -96,6 +97,7 @@ static class SelfTest
                 File.WriteAllText(Path.Combine(directory, "self-test.txt"),
                     "PASS: relay mappings, CLI hook registration, T3 completion filtering and desktop links, task inbox, wellness schedules, five-reminder layout and panel placement, briefing sources and scheduling B01–B10, noon weather notices B16, both pet appearances, continuous four-paw gait, cat pace and in-place actions, pointer and petting behavior, appearance switching and settings, notice and play visuals, autonomous play cycle, cursor assets, high-five pointer, roaming, icon detour and sizing, cross-display pursuit and roaming, reminder during play, stale target guard. "
                     + (nativeCrossing ? "PASS: two physical displays crossed using replayed pointer positions. " : "")
+                    + (captured ? "PASS: native mouse capture and pickup. " : "UNVERIFIED: Windows denied access to the input cursor. ")
                     + $"Desktop icon bounds read: {iconBounds.Length}. "
                     + (activated ? "PASS: native foreground." : "UNVERIFIED: Windows did not grant foreground to automated run."));
                 app.Shutdown(0);
@@ -400,7 +402,7 @@ static class SelfTest
         Require(near > 0 && near < far && far < normal, "The cat failed to slow down as it approached a target");
     }
 
-    private static async Task CheckCatActionAnchor()
+    private static async Task<bool> CheckCatActionAnchor()
     {
         var window = new PetWindow(preview: true);
         window.SetAppearance(PetAppearances.Find("ginger-cat"));
@@ -473,14 +475,20 @@ static class SelfTest
             // Allow the repositioned WPF test window to become an active input target.
             window.Activate();
             await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            if (!GetCursorPos(out _) && System.Runtime.InteropServices.Marshal.GetLastWin32Error() == 5)
+                return false;
             Require(pet.CaptureMouse(), "Could not capture the pet for a pickup");
             window.UpdatePickup(time + 1, true, default);
             Require(pet.IsBeingDragged, "Holding the captured cat failed to start its struggle");
             pet.ReleaseMouseCapture();
             Require(!pet.IsBeingDragged, "The cat kept struggling after release");
+            return true;
         }
         finally { window.Close(); }
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetCursorPos(out System.Drawing.Point point);
 
     private static void CheckPetAppearance(PetWindow window, string directory)
     {

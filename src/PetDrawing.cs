@@ -41,4 +41,17 @@ sealed class PetDrawing
         string fill, string? line = null, double width = 1) =>
         dc.DrawEllipse(Paint(fill), line is null ? null : Stroke(line, width), new Point(x, y), rx, ry);
 
+    public void Quad(DrawingContext dc, Point a, Point b, Point c, Point d, string fill, string? outline = null)
+    {
+        var shape = new StreamGeometry();
+        using (var path = shape.Open())
+        {
+            path.BeginFigure(a, true, true);
+            path.LineTo(b, true, false);
+            path.LineTo(c, true, false);
+            path.LineTo(d, true, false);
+        }
+        dc.DrawGeometry(Paint(fill), outline is null ? null : Stroke(outline, 1), shape);
+    }
+
 }

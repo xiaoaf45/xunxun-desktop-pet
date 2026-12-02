@@ -102,6 +102,9 @@ sealed class PetArt : FrameworkElement
     private double lastWalkAt;
     internal CatLook CatLook { get; set; }
     internal double RunPhase { get; set; } = -1;
+    internal double? PerchTime { get; set; }
+    internal bool InnerLedge { get; set; }
+    internal const double ClimbDuration = .88;
     public Vector LookAt { get; set; }
     public PointerPose PointerPose { get; set; }
 
@@ -131,6 +134,11 @@ sealed class PetArt : FrameworkElement
             Activity is not (Play.Drink or Play.Stretch or Play.Newspaper or Play.Umbrella))
         {
             DrawNoticePose(dc);
+            return;
+        }
+        if (PerchTime is { } perched && Activity == Play.None && !IsBeingDragged)
+        {
+            DrawPerch(dc, perched);
             return;
         }
         if (Appearance is ISpritePetAppearance sprite)
@@ -224,6 +232,54 @@ sealed class PetArt : FrameworkElement
             DrawPaw(dc, paw.X, paw.Y, -15);
         }
         if (FacingLeft) dc.Pop();
+    }
+
+    internal Point LedgeContact(double seconds)
+    {
+        double p = Math.Clamp(seconds / ClimbDuration, 0, 1);
+        var pad = Appearance is CatAppearance ? TabbyMotion.Assets.Value.LedgePad(p)
+            : new Point(87, 76 + 30 * p);
+        return FacingLeft ? new Point(CanvasWidth - pad.X, pad.Y) : pad;
+    }
+
+    private void DrawPerch(DrawingContext dc, double seconds)
+    {
+        double p = Math.Clamp(seconds / ClimbDuration, 0, 1);
+        dc.PushTransform(new ScaleTransform(FacingLeft ? -1 : 1, 1, CanvasWidth / 2, 0));
+        if (InnerLedge)
+        {
+            dc.PushTransform(new TranslateTransform(0, LedgeContact(seconds).Y));
+            draw.Shape(dc, "M31,1 Q65,-1 101,1 L99,4 Q64,6 33,4 Z", "#D9BA92", "#9F805F", 1);
+            dc.Pop();
+        }
+        if (Appearance is CatAppearance)
+        {
+            var frame = p < 1 ? TabbyMotion.Assets.Value.Frame("Climb", p)
+                : TabbyMotion.Assets.Value.Frame("Perch", (seconds - ClimbDuration) / 3.6, true);
+            dc.DrawImage(frame, new Rect(0, 0, CanvasWidth, 122));
+        }
+        else
+        {
+            VectorAppearance.DrawBody(dc, draw, new PetPose(0, 4 * Math.Sin(Math.PI * p), 0,
+                6 * Math.Sin(seconds * 3), PetExpression.Happy, default, 0, false, seconds % 4 > 3.8));
+            if (p < 1) DrawPaw(dc, 87, 70 + 30 * p, -15);
+        }
+        dc.Pop();
+    }
+
+    internal void DrawBoxGuest(DrawingContext dc, double seconds, double tap, bool diving)
+    {
+        if (Appearance is ISpritePetAppearance sprite)
+        {
+            sprite.DrawScene(dc, draw, new PetScene(diving ? Play.Stretch : Play.HighFive, seconds,
+                diving ? .7 : tap * .42, default, PointerPose.None, false, false, false, 0, 1, 0,
+                new CatLook(new Vector(.24, -.18), new Vector(.4, -.24), 0)));
+        }
+        else
+        {
+            VectorAppearance.DrawBody(dc, draw, new PetPose(0, 0, 0, 2, PetExpression.Happy, default, 0, true, false));
+            DrawPaw(dc, 94, 86 - 27 * tap, -21);
+        }
     }
 
     private void DrawNoticePose(DrawingContext dc)

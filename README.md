@@ -8,7 +8,7 @@
 
 ## 快速开始
 
-巡巡是 Windows x64 的 .NET 9 WPF 单文件程序，当前 EXE 约 6.3 MB。运行前请安装 [.NET 9 桌面运行时](https://dotnet.microsoft.com/download/dotnet/9.0)。
+巡巡是 Windows x64 的 .NET 9 WPF 单文件程序，当前 EXE 约 6.8 MB。运行前请安装 [.NET 9 桌面运行时](https://dotnet.microsoft.com/download/dotnet/9.0)。
 
 - 已有 ZIP 时，先把 `XunXun.exe` 解压到常用目录，再双击运行。
 - 从源码构建时，请在 Windows 上安装 .NET 9 SDK，再执行下面的命令。编译后打开 `release\XunXun.exe`。覆盖构建前，可以通过右键菜单的 **退出巡巡** 关闭正在使用的 EXE。
@@ -101,7 +101,9 @@ Hook 接入后，点击 **切到任务窗口** 或收件箱里的 **回到工作
 
 星际兔使用矢量绘制。橘猫的大部分动作由 Blender 模型预渲染，小睡沿用旧版三张原始动作帧。构建和运行巡巡直接使用仓库内的图集。开发新形象可实现 `PetAppearance`，加入内置形象列表并提供击掌接触点。[形象接口](src/PetAppearance.cs) · [橘猫模型与渲染脚本](art/tabby) · [原版睡姿](art/tabby/rest-poses.png) · [桌宠互动预览](preview/xunxun-play.png)
 
-桌面陪伴的下一批候选玩法见[陪伴功能计划](docs/companion-plan.md)。
+**窗沿陪工。** 抓住巡巡，拖到普通窗口的上边沿，指针靠近边缘时松手。它会扒上窗沿坐好，跟着窗口移动或跨屏。窗口贴顶时会改坐到标题栏下方。再次拖走或右键选「离开窗沿」即可回到桌面，目标窗口最小化或关闭时也会自动离开。
+
+**纸箱躲猫猫。** 右键巡巡或托盘图标，选择「躲猫猫」。等两只纸箱换位，点箱子猜巡巡躲在哪儿。猜错时留意另一边的尾巴，猜中它会探头抬爪。点「退出」可提前结束；有提醒弹出时，游戏会自动收起。[陪伴功能计划](docs/companion-plan.md)
 
 ### 喝水和起身提醒
 

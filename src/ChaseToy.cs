@@ -55,9 +55,7 @@ sealed class ChaseToy : Window
     internal void Follow(System.Drawing.Point cursor, System.Drawing.Rectangle work)
     {
         // Screen bounds and SetWindowPos both use the native coordinate system.
-        var monitor = MonitorFromPoint(cursor, 2);
-        double scale = GetDpiForMonitor(monitor, 0, out uint dpi, out _) == 0
-            ? dpi / 96d : VisualTreeHelper.GetDpi(this).DpiScaleX;
+        double scale = WindowsNative.MonitorScale(cursor, VisualTreeHelper.GetDpi(this).DpiScaleX);
         int size = (int)Math.Ceiling(Width * scale);
         int inset = (int)Math.Round(4 * scale);
         int x = cursor.X + inset + size <= work.Right ? cursor.X + inset : cursor.X - inset - size;
@@ -68,10 +66,6 @@ sealed class ChaseToy : Window
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
     private static extern int GetWindowLong(IntPtr hwnd, int index);
-    [DllImport("user32.dll")]
-    private static extern IntPtr MonitorFromPoint(System.Drawing.Point point, uint flags);
-    [DllImport("shcore.dll")]
-    private static extern int GetDpiForMonitor(IntPtr monitor, int kind, out uint dpiX, out uint dpiY);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
     private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
     [DllImport("user32.dll")]
