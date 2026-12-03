@@ -75,18 +75,25 @@ static class LoungeArt
         dc.PushTransform(new ScaleTransform(left ? -1 : 1, 1, PetArt.CanvasWidth / 2, 0));
         var frames = TabbyMotion.Assets.Value;
         double phase = pose.Rise > 0 ? 1 - pose.Rise : pose.Settle;
-        dc.DrawImage(frames.Frame("Settle", phase), Cell);
+        var sprite = frames.Frame("Settle", phase);
 
         if (phase >= 1 && !stroked)
         {
             if (pose.Lick >= .08)
-                dc.DrawImage(frames.Frame("LoungeGroom", pose.Lick), Cell);
-            else if (pose.EyesOpen >= .16)
+                sprite = frames.Frame("LoungeGroom", pose.Lick);
+            else if (pose.EyesOpen >= .12)
             {
-                int eye = pose.EyesOpen < .56 ? 5 : Glance(pose.Gaze, left);
-                dc.DrawImage(frames.Frame("LoungeLook", eye / 6d), Cell);
+                int eye = pose.EyesOpen switch
+                {
+                    < .30 => 5,
+                    < .50 => 6,
+                    < .68 => 7,
+                    _ => Glance(pose.Gaze, left)
+                };
+                sprite = frames.Frame("LoungeLook", eye / 8d);
             }
         }
+        dc.DrawImage(sprite, Cell);
         dc.Pop();
     }
 

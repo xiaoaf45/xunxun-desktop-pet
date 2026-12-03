@@ -1,4 +1,4 @@
-﻿"""Run inside Blender on the exported 40-frame settle.blend."""
+"""Run inside Blender on the exported 40-frame settle.blend."""
 
 import bpy
 import numpy as np
@@ -38,6 +38,7 @@ for frame in range(1, scene.frame_end + 1):
                         points, planted.setdefault(i, points), atol=1e-5
                     ), (frame, i, "foot slid")
     tail = world_vertices(bpy.data.objects["Tail | root to tip"], graph)
+    assert tail[:, 2].min() >= -0.002, (frame, "tail coat crossed floor")
     rings = tail[:-1].reshape(-1, 32, 3)
     centers = rings.mean(axis=1)
     radii = np.linalg.norm(rings - centers[:, None], axis=2)
@@ -48,5 +49,5 @@ for frame in range(1, scene.frame_end + 1):
     assert np.allclose(radii, bind_radii, atol=1e-5), (frame, "pinched tail")
     assert np.allclose(lengths, bind_lengths, atol=1e-5), (frame, "stretched tail")
 print(
-    "PASS: four rigid paws, planted contacts, elbow and hock clearance, seven tail links and round sections on all 40 frames"
+    "PASS: four rigid paws, planted contacts, elbow and hock clearance, seven tail links and stable fur cross-sections on all 40 frames"
 )

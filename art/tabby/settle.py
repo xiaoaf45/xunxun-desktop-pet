@@ -22,19 +22,39 @@ BIND = np.array(
 )
 LENGTHS = np.linalg.norm(np.diff(BIND, axis=0), axis=1)
 DIRECTIONS = np.diff(BIND, axis=0) / LENGTHS[:, None]
+# Directions for the folded tail in the reference camera, root first.
 CURLED = np.array(
     [
-        [0.44, -0.67, -0.60],
-        [0.13, -0.72, -0.68],
-        [-0.33, -0.54, -0.77],
-        [-0.65, -0.43, -0.62],
-        [-0.75, -0.40, -0.53],
-        [-0.86, -0.37, -0.33],
-        [-0.98, -0.14, -0.02],
+        [0.4135, -0.661, -0.6261],
+        [0.196, -0.5992, -0.7762],
+        [-0.55, -0.6386, -0.5382],
+        [-0.9141, -0.1985, -0.3536],
+        [-0.9778, -0.1553, -0.1408],
+        [-0.9829, -0.1783, -0.0468],
+        [-0.9957, -0.0906, -0.0204],
     ]
+)
+SWING = (
+    (0.85, -0.38, 0.18),
+    (0.76, -0.46, 0.34),
+    (0.58, -0.46, 0.61),
+    (0.31, -0.44, 0.83),
+    (-0.05, -0.40, 0.91),
+    (-0.48, -0.34, 0.81),
+    (-0.60, -0.32, 0.74),
+)
+WRAP = (
+    (0.75, -0.42, -0.50),
+    (0.60, -0.53, -0.61),
+    (0.25, -0.49, -0.82),
+    (-0.18, -0.49, -0.85),
+    (-0.64, -0.43, -0.63),
+    (-0.88, -0.38, -0.28),
+    (-0.96, -0.24, 0.11),
 )
 CURLED /= np.linalg.norm(CURLED, axis=1)[:, None]
 RADII = [0.17, 0.185, 0.20, 0.21, 0.22, 0.235, 0.24, 0.25]
+TIP_LENGTH = 0.345
 PELVIS = np.array([0.19, -0.63, 0.52])
 FORWARD = np.array([-0.828, -0.561, 0.0])
 FORWARD /= np.linalg.norm(FORWARD)
@@ -51,7 +71,7 @@ def ease(a, b, x):
 def pose(p):
     hips = ease(0.03, 0.54, p)
     chest = ease(0.24, 0.80, p)
-    pillow = ease(0.53, 0.97, p)
+    pillow = ease(0.34, 0.96, p)
     steps = np.zeros((4, 2))
     for i, (start, land, travel, lift) in enumerate(
         [
@@ -83,7 +103,7 @@ def unit(v):
     return v / np.linalg.norm(v)
 
 
-def tube(points):
+def tube(points, roll=0.0):
     # Sweep circular rings along a Hermite centerline. Transport the section
     # frame so it never flips when a link crosses vertical. The cream end is a dome.
     delta = np.diff(points, axis=0)
@@ -101,19 +121,29 @@ def tube(points):
             radius.append(RADII[i] * (1 - u) + RADII[i + 1] * u)
     tip = unit(delta[-1])
     for angle in np.linspace(0, math.pi / 2, 9)[:-1]:
-        centers.append(points[-1] + tip * (RADII[-1] * math.sin(angle)))
+        centers.append(points[-1] + tip * (TIP_LENGTH * math.sin(angle)))
         radius.append(RADII[-1] * math.cos(angle))
     tangents = np.array([unit(t) for t in np.gradient(centers, axis=0)])
-    side = unit(np.cross(tangents[0], UP))
+    # The broad dimension of the coat initially faces into the camera. It
+    # rolls out with the curl. Every section retains its dimensions.
+    guide = unit((1 - roll) * np.array([0.0, -0.991, 0.134]) + roll * UP)
+    side = unit(guide - tangents[0] * np.dot(guide, tangents[0]))
     ring = np.linspace(0, 2 * math.pi, 32, endpoint=False)
     vertices = []
     for c, t, r in zip(centers, tangents, radius):
-        side = unit(side - t * np.dot(side, t))
+        preferred = guide - t * np.dot(guide, t)
+        if np.linalg.norm(preferred) > 0.15:
+            if np.dot(side, preferred) < 0:
+                preferred = -preferred
+            side = unit(preferred)
+        else:
+            side = unit(side - t * np.dot(side, t))
         across = np.cross(t, side)
         vertices.extend(
-            c + r * (np.cos(ring)[:, None] * side + np.sin(ring)[:, None] * across)
+            c
+            + r * (1.43 * np.cos(ring)[:, None] * side + np.sin(ring)[:, None] * across)
         )
-    vertices.append(points[-1] + tip * RADII[-1])
+    vertices.append(points[-1] + tip * TIP_LENGTH)
     return np.array(vertices)
 
 
@@ -181,6 +211,24 @@ class Crouch:
                     bind[name + "_faces"].tolist(),
                     bind[name + "_pigment"],
                 )
+        # The thigh nestles against the flank as the cat sits onto one hip.
+        # This volume stays inside the standing torso until the hock folds.
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=72, ring_count=48)
+        haunch = bpy.context.object
+        haunch.name = "Curled haunch"
+        haunch.data.materials.append(material)
+        uv = np.array([v.co[:] for v in haunch.data.vertices])
+        # Tilt the crown toward the shoulder while the underside curves back.
+        uv[:, 0] -= 0.23 * uv[:, 2]
+        haunch.data.vertices.foreach_set("co", uv.astype("f").ravel())
+        rgb = self.haunch_pigment(uv)
+        paint = haunch.data.color_attributes.new(
+            name=pigment.name, type="FLOAT_COLOR", domain="POINT"
+        )
+        paint.data.foreach_set(
+            "color", np.column_stack((rgb, np.ones(len(rgb)))).astype("f").ravel()
+        )
+        self.parts["haunch"] = haunch
         coords = tube(BIND)
         faces = []
         for base in range(0, len(coords) - 33, 32):
@@ -201,6 +249,27 @@ class Crouch:
         self.phase = None
         for label, obj in self.parts.items():
             obj.hide_render = not label.startswith("paw")
+
+    @staticmethod
+    def haunch_pigment(uv):
+        # Bind the bands to the surface of the rounded hip.
+        x, y, z = uv.T
+        a = np.arctan2(x, -y)
+        cream = np.array([0.90, 0.33, 0.045])
+        russet = np.array([0.62, 0.16, 0.016])
+        bands = np.zeros(len(x))
+        for height, tilt, width in [
+            (0.63, -0.21, 0.12),
+            (0.21, -0.12, 0.105),
+            (-0.27, 0.12, 0.105),
+        ]:
+            arc = height + tilt * np.sin(a) + 0.08 * np.cos(1.6 * a)
+            span = 1 - ease(0.02, 1.24, abs(a - 0.61))
+            bands = np.maximum(
+                bands,
+                (1 - ease(width * span, width * span + 0.065, abs(z - arc))) * span,
+            )
+        return cream + (russet - cream) * bands[:, None]
 
     def apply(self, p):
         if self.phase == p:
@@ -266,13 +335,21 @@ class Crouch:
                 obj.rotation_quaternion = q
                 obj.location = Vector(C) - q @ Vector(A)
             self.parts[f"paw{i}"].location = target - ankle
+        folded = ease(0.12, 0.84, p)
+        haunch = self.parts["haunch"]
+        haunch.location = (1 - folded) * np.array(
+            [0.47, 0.10, 1.21]
+        ) + folded * np.array([0.32, -0.48, 0.95])
+        haunch.scale = (1 - folded) * np.array([0.42, 0.34, 0.34]) + folded * np.array(
+            [0.86, 0.69, 0.89]
+        )
         self.merge_coat()
-        joints = [spine(BIND[0])]
+        joints = [spine(BIND[0]) + folded * np.array([-0.072, -0.47, -0.179])]
         for i, direction in enumerate(DIRECTIONS):
-            side = unit(
-                np.array([0.96 - 0.065 * i, -0.28 - 0.038 * i, 0.19 + 0.06 * i])
-            )
-            sweep = unit(np.array([0.65 - 0.17 * i, -0.73, -0.46 + 0.075 * i]))
+            # Expose the side of the tail through the middle of the sweep.
+            # Pointing its full length into the lens made the tip read as a ball.
+            side = unit(np.array(SWING[i]))
+            sweep = unit(np.array(WRAP[i]))
             t = float(ease(0.12 + 0.012 * i, 0.94 + 0.008 * i, p))
             stops = (direction, side, sweep, CURLED[i])
             u = min(t * 3, 3.0)
@@ -289,8 +366,18 @@ class Crouch:
                 + (-2 * v**3 + 3 * v**2) * b
                 + (v**3 - v**2) * mb
             )
+            # The underside of the thick coat reaches the floor before its
+            # centerline. Steer the next link along the floor at contact.
+            clearance = 1.43 * RADII[i + 1] + 0.012
+            if i == len(LENGTHS) - 1:
+                clearance += 0.035
+            zmin = (clearance - joints[-1][2]) / LENGTHS[i]
+            if tangent[2] < zmin:
+                dz = min(0.99, zmin)
+                tangent[:2] = unit(tangent[:2]) * math.sqrt(1 - dz * dz)
+                tangent[2] = dz
             joints.append(joints[-1] + tangent * LENGTHS[i])
-        set_vertices(self.tail, tube(np.array(joints)))
+        set_vertices(self.tail, tube(np.array(joints), ease(0.28, 0.90, p)))
         if not np.allclose(
             np.linalg.norm(np.diff(joints, axis=0), axis=1), LENGTHS, atol=1e-6
         ):

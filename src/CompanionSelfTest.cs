@@ -167,6 +167,15 @@ static class CompanionSelfTest
 
     private static void RenderPoses(string directory)
     {
+        var portrait = new DrawingVisual();
+        using (var context = portrait.RenderOpen())
+            LoungeArt.Draw(context, new LoungePose(default, 1, 0, 0, 1), false, false);
+        var neutral = new RenderTargetBitmap(272, 244, 192, 192, PixelFormats.Pbgra32);
+        neutral.Render(portrait);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(neutral));
+        using (var file = File.Create(Path.Combine(directory, "lounge-neutral.png"))) encoder.Save(file);
+
         var gallery = new DrawingVisual();
         using (var dc = gallery.RenderOpen())
         {
@@ -206,8 +215,8 @@ static class CompanionSelfTest
                 for (int y = 0; still != null && y < 244; y++)
                 {
                     int row = y * 272 * 4;
-                    int left = y is >= 129 and < 216 ? 138 * 4 : 272 * 4;
-                    int right = left == 272 * 4 ? left : 224 * 4;
+                    int left = y is >= 116 and < 214 ? 112 * 4 : 272 * 4;
+                    int right = left == 272 * 4 ? left : 206 * 4;
                     Assert(pixels.AsSpan(row, left).SequenceEqual(still.AsSpan(row, left)) &&
                         pixels.AsSpan(row + right, 272 * 4 - right).SequenceEqual(still.AsSpan(row + right, 272 * 4 - right)),
                         "A body or tail pixel shifted during the resting expression");

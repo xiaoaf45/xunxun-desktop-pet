@@ -18,7 +18,11 @@ class Timeline:
             coords = np.empty(len(obj.data.vertices) * 3, dtype="f")
             obj.data.vertices.foreach_get("co", coords)
             self.deformation.setdefault(obj, []).append(coords)
+        camera = bpy.context.scene.camera
+        camera.keyframe_insert(data_path="location", frame=frame)
+        camera.data.keyframe_insert(data_path="ortho_scale", frame=frame)
         for obj in [head, *rig.parts.values()]:
+            obj.keyframe_insert(data_path="scale", frame=frame)
             obj.keyframe_insert(data_path="location", frame=frame)
             key = (
                 "rotation_quaternion"

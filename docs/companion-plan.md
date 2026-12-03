@@ -12,9 +12,9 @@
 
 ### 橘猫动作制作与复验
 
-趴下共 40 帧。Blender 用两段骨骼长度解算屈膝，四只爪掌各自保持形状。尾巴沿七段固定长度的中心线卷起，尾根、侧面和尾尖使用同一套环形截面。眼神和舔爪取自相同机位和卧姿。WPF 只在脸部绘制这些表情。
+趴下共 40 帧。Blender 解算四肢的支撑和尾巴的七段转动，后背卷起时让脸随脖子整体转向前爪。动作末段依据相机中头、尾、前爪和后背各自的位置，将原画的色块和花纹随动作贴合。清醒卧姿以 [睁眼参考图](../art/tabby/lounge-awake.png) 为准，眼睑、视线和舔爪单独绘制。打包检查会将闭眼底图和正视眼神合成，逐像素对照参考图，包括透明边缘。
 
-下列命令在仓库根目录运行。美术烘焙需要 Blender 4.5、Python、NumPy 和 scikit-image。打包图集另外需要 Pillow。直接构建 EXE 使用已提交的图集。
+下列命令在仓库根目录运行。美术烘焙需要 Blender 4.5、Python、NumPy 和 scikit-image。打包图集使用 Pillow 和 SciPy。直接构建 EXE 使用已提交的图集。
 
 ```powershell
 python art/tabby/crouch-bind.py src/obj/tabby-motion/crouch-bind.npz
@@ -24,7 +24,7 @@ blender -b art/tabby/Tabby.blend --python-exit-code 1 -P art/tabby/bake.py -- sr
 python art/tabby/pack.py src/obj/tabby-motion src/Assets
 ```
 
-打开导出的 `settle.blend` 可按时间线标记逐帧查看。复验时从桌宠机位和斜后方检查尾根、近侧与远侧后爪、脚底和地面。程序自测还对比了两个朝向在趴稳瞬间的画面，以及趴着收到提醒时的姿势。
+打开导出的 `settle.blend` 可按时间线标记逐帧查看三维动作。桌面使用经过原画贴色的成品图集。复验时从桌宠机位和斜后方检查尾根、近侧与远侧后爪、脚底和地面。程序自测还对比了两个朝向在趴稳瞬间的画面，以及趴着收到提醒时的姿势。
 
 ## 2. 纸箱躲猫猫 · 已实现
 

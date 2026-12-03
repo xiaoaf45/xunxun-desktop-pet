@@ -22,6 +22,7 @@ scene.render.resolution_x, scene.render.resolution_y = 272, 244
 scene.cycles.samples = 12
 camera.data.ortho_scale = 5.65
 camera.location.z += 0.035
+camera_bind = camera.location.copy()
 WIDTH = 136
 forward = np.array([-0.828, -0.561, 0.0])
 up = np.array([0.0, 0.0, 1.0])
@@ -301,7 +302,7 @@ clips = {
     "Focus": 147,
     "Feed": 32,
     "Settle": 40,
-    "LoungeLook": 7,
+    "LoungeLook": 9,
     "LoungeGroom": 8,
 }
 args = sys.argv[sys.argv.index("--") + 2 :]
@@ -317,7 +318,7 @@ meta = {}
 anchors = []
 for name, count in clips.items():
     meta[name] = [sum(v[1] for v in meta.values()), count]
-    if name == "Rest" or (selected and name not in selected):
+    if name in ("Rest", "LoungeLook") or (selected and name not in selected):
         continue
     camera.data.ortho_scale = 5.98 if name == "Drag" else 5.65
     if name in ("Look", "Focus"):
@@ -337,15 +338,15 @@ for name, count in clips.items():
             o.rotation_euler.x = -0.22 * (name == "Focus")
         bake_faces(scene, head, skin, closed, eye_parts, out, name)
         continue
-    lounging = name in ("Settle", "LoungeLook", "LoungeGroom")
+    lounging = name in ("Settle", "LoungeGroom")
     if lounging and crouch is None:
         crouch = settle.Crouch(skin, rest, out / "crouch-bind.npz")
         skin.hide_render = True
-    if name == "LoungeLook":
-        from faces import eye_poses
+    if name == "Settle" and not timeline:
+        from curl_projection import CurlProjection
 
-        eye_colors, half_lids = eye_poses(scene, eye_parts)
-    at_rest = name in ("LoungeLook", "LoungeGroom")
+        projection = CurlProjection(out, head, crouch)
+    at_rest = name == "LoungeGroom"
     for j in range(count):
         loop = name in ("Walk", "ShortWalk", "Drag", "Run")
         p = j / (count if loop else max(1, count - 1))
@@ -440,10 +441,10 @@ for name, count in clips.items():
             close = 0.58 < p < 0.76
         elif lounging:
             steps, bob, lean, pillow = settle.pose(1 if at_rest else p)
-            pitch = 0.23 * pillow
-            roll = -0.82 * pillow
-            yaw = -0.03 * pillow
-            close = at_rest or p > 0.74
+            pitch = 0.174 * pillow
+            roll = -0.886 * pillow
+            yaw = 0.09 * pillow
+            close = at_rest or j >= (30 if timeline else 28)
         elif name == "Stretch":
             a = math.sin(math.pi * p)
             steps[[1, 3], 0] = 0.44 * a
@@ -483,7 +484,15 @@ for name, count in clips.items():
         )[0]
         head.location = Vector(tilted_neck) + Vector((shift, 0, bob))
         if lounging:
-            head.location += Vector((0.26 * pillow, -0.52 * pillow, -0.25 * pillow))
+            head.location += Vector((0.255 * pillow, -0.52 * pillow, -0.445 * pillow))
+            framing = ease(0.32, 0.79, 1 if at_rest else p)
+            zoom = 1 + 0.21 * framing
+            head.scale = ((1 + 0.12 * framing) / zoom,) * 3
+            camera.data.ortho_scale = 5.65 / zoom
+            camera.location = (
+                camera_bind
+                + Vector((-0.49218, -0.52411 * 0.1338, -0.52411 * 0.9910)) * framing
+            )
         if name == "Run":
             offset = Vector(forward) * (0.23 - 0.065 * fold) + Vector(
                 (0, 0, -0.36 + 0.06 * wave)
@@ -540,15 +549,10 @@ for name, count in clips.items():
             toe = feet[1] + forward * (steps[1, 0] + 0.18) + up * steps[1, 1]
             uv = world_to_camera_view(scene, camera, Vector(toe))
             anchors.append([round(WIDTH * (1 - uv.x), 3), round(122 * (1 - uv.y), 3)])
-        if name == "LoungeLook":
-            for attr, palette in eye_colors:
-                attr.data.foreach_set("color", palette[j if j < 5 else 0])
-            for lid in half_lids:
-                lid.hide_render = j != 5
-            for obj in eye_parts:
-                obj.hide_render = j == 6
-            for obj in closed:
-                obj.hide_render = j != 6
+        if name == "Settle" and not timeline and j >= 28:
+            # The calibrated eyelid ink is painted with the head in the portrait pass.
+            for lid in closed:
+                lid.hide_render = True
         if name == "LoungeGroom" and j > 0:
             # Extend from the true lip in world space towards the nearer
             # forepaw. The posed cheek and toes occlude the tongue naturally.
@@ -572,17 +576,14 @@ for name, count in clips.items():
             )
             tongue.scale = (0.070, 0.037, max(0.025, delta.length * 0.55))
         scene.render.filepath = str(out / f"{name}-{j:02}.png")
+        if name == "Settle" and not timeline and j >= 28:
+            projection.record(j, camera)
         if timeline:
             timeline.capture(j + 1, crouch, head, [*eye_parts, *closed])
         else:
             bpy.ops.render.render(write_still=True)
     if timeline:
         timeline.save(crouch, skin)
-    if name == "LoungeLook":
-        for attr, palette in eye_colors:
-            attr.data.foreach_set("color", palette[0])
-        for lid in half_lids:
-            bpy.data.objects.remove(lid, do_unlink=True)
 if run_offsets:
     (out / "run-neck.json").write_text(json.dumps(run_offsets))
 if not selected or "Paw" in selected:
