@@ -6,9 +6,25 @@
 
 ## 1. 趴下陪我 · 已实现
 
-在互动栏点「趴下」，或者把巡巡拖到窗口四侧的边缘再松手。普通窗口与最大化窗口都支持。橘猫屈后腿坐低，前爪伸出后收尾伏下，约 2.8 秒后进入原版蜷卧姿势。松手只触发一次，不绑定窗口。移到屏幕边缘时，会给身体留出显示空间。
+在互动栏点「趴下」，或者把巡巡拖到窗口四侧的边缘再松手。普通窗口与最大化窗口都支持。橘猫屈后腿坐低，前爪伸出后收尾伏下，约 2.8 秒后把下巴靠到前爪。清醒陪伴沿用动作的最后一帧，小睡使用原版蜷卧图。松手只触发一次，不绑定窗口。移到屏幕边缘时，会给身体留出显示空间。
 
 趴好后眼睛会跟看、眨眼，偶尔舔两下前爪。靠近后把鼠标带开可引它起身追，追近后再次缓慢趴下。有提醒时气泡照常出现，身体保持卧姿；在卧下途中也会继续完成动作。同一互动按钮切换为「起来」，点击后恢复漫游。
+
+### 橘猫动作制作与复验
+
+趴下共 40 帧。Blender 用两段骨骼长度解算屈膝，四只爪掌各自保持形状。尾巴沿七段固定长度的中心线卷起，尾根、侧面和尾尖使用同一套环形截面。眼神和舔爪取自相同机位和卧姿。WPF 只在脸部绘制这些表情。
+
+下列命令在仓库根目录运行。美术烘焙需要 Blender 4.5、Python、NumPy 和 scikit-image。打包图集另外需要 Pillow。直接构建 EXE 使用已提交的图集。
+
+```powershell
+python art/tabby/crouch-bind.py src/obj/tabby-motion/crouch-bind.npz
+blender -b art/tabby/Tabby.blend --python-exit-code 1 -P art/tabby/bake.py -- src/obj/tabby-motion --action=release/tabby-crouch/settle.blend
+blender -b release/tabby-crouch/settle.blend --python-exit-code 1 -P art/tabby/check-crouch.py
+blender -b art/tabby/Tabby.blend --python-exit-code 1 -P art/tabby/bake.py -- src/obj/tabby-motion
+python art/tabby/pack.py src/obj/tabby-motion src/Assets
+```
+
+打开导出的 `settle.blend` 可按时间线标记逐帧查看。复验时从桌宠机位和斜后方检查尾根、近侧与远侧后爪、脚底和地面。程序自测还对比了两个朝向在趴稳瞬间的画面，以及趴着收到提醒时的姿势。
 
 ## 2. 纸箱躲猫猫 · 已实现
 

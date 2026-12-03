@@ -1,4 +1,5 @@
 """Bake the source Blender cat to transparent WPF animation cells.
+python art/tabby/crouch-bind.py <output directory>/crouch-bind.npz
 blender -b art/tabby/Tabby.blend -P art/tabby/bake.py -- <output directory>
 """
 
@@ -13,6 +14,7 @@ out = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 out.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(Path(__file__).parent))
 import gallop
+import settle
 
 scene = bpy.context.scene
 camera = scene.camera
@@ -72,7 +74,13 @@ def rotated(points, pivot, angle):
     )
 
 
-def pose_body(targets, bob, tail, lean, hang, gather=None, curl=0):
+crouch = None
+
+
+def pose_body(targets, bob, tail, lean, hang, gather=None, settle_phase=None):
+    if settle_phase is not None:
+        crouch.apply(settle_phase)
+        return
     pivot = np.array((0.0, 0.0, 1.38))
     body = rotated(gallop.spine(rest, gather, forward), pivot, lean) + up * bob
     result = body.copy()
@@ -117,29 +125,6 @@ def pose_body(targets, bob, tail, lean, hang, gather=None, curl=0):
     if gather is not None:
         stream = rotated(result, root, 0.86 - 0.19 * gather)
         result += (stream - result) * tail_blend[:, None]
-    if curl > 0:
-        # Bend around the haunch first, then turn the soft tip across the forepaws.
-        offset = result - root
-        turn = (1.55 + 0.77 * ease(0.1, 1, rel[:, 2])) * curl
-        c, sn = np.cos(turn), np.sin(turn)
-        swept = offset.copy()
-        swept[:, 1] = offset[:, 1] * c - offset[:, 2] * sn
-        swept[:, 2] = offset[:, 1] * sn + offset[:, 2] * c
-        sweep = (0.24 + 0.65 * ease(0.1, 1, rel[:, 2])) * curl
-        c, sn = np.cos(sweep), np.sin(sweep)
-        lateral = swept[:, 1].copy()
-        swept[:, 1] = lateral * c - swept[:, 0] * sn
-        swept[:, 0] = swept[:, 0] * c + lateral * sn
-        result += (root + swept - result) * tail_blend[:, None]
-        # A crouching pelvis stays fuller and higher than the lowered shoulders.
-        # Keep the toes planted as the haunch rolls outward and the tail wraps across it.
-        hind = ease(-0.30, 0.76, (rest - pivot) @ (-forward)) * ease(
-            0.24, 0.99, rest[:, 2]
-        )
-        result[:, 0] += curl * (0.50 * hind)
-        result[:, 2] += curl * (0.64 * hind * (1 - tail_blend))
-        result[:, 1] -= curl * (0.36 * tail_blend + 0.10 * hind)
-        result[:, 2] = np.maximum(0.018 * curl, result[:, 2])
     if hang:
         result = rotated(result, np.array(neck), hang)
     skin.data.vertices.foreach_set("co", (result - origin).astype("f").ravel())
@@ -316,12 +301,22 @@ clips = {
     "Focus": 147,
     "Feed": 32,
     "Settle": 40,
+    "LoungeLook": 7,
+    "LoungeGroom": 8,
 }
+args = sys.argv[sys.argv.index("--") + 2 :]
+action = next((v.split("=", 1)[1] for v in args if v.startswith("--action=")), None)
+selected = [v for v in args if not v.startswith("--action=")]
+timeline = None
+if action:
+    from settle_timeline import Timeline
+
+    timeline = Timeline(action)
+    selected = ["Settle"]
 meta = {}
 anchors = []
 for name, count in clips.items():
     meta[name] = [sum(v[1] for v in meta.values()), count]
-    selected = sys.argv[sys.argv.index("--") + 2 :]
     if name == "Rest" or (selected and name not in selected):
         continue
     camera.data.ortho_scale = 5.98 if name == "Drag" else 5.65
@@ -342,6 +337,15 @@ for name, count in clips.items():
             o.rotation_euler.x = -0.22 * (name == "Focus")
         bake_faces(scene, head, skin, closed, eye_parts, out, name)
         continue
+    lounging = name in ("Settle", "LoungeLook", "LoungeGroom")
+    if lounging and crouch is None:
+        crouch = settle.Crouch(skin, rest, out / "crouch-bind.npz")
+        skin.hide_render = True
+    if name == "LoungeLook":
+        from faces import eye_poses
+
+        eye_colors, half_lids = eye_poses(scene, eye_parts)
+    at_rest = name in ("LoungeLook", "LoungeGroom")
     for j in range(count):
         loop = name in ("Walk", "ShortWalk", "Drag", "Run")
         p = j / (count if loop else max(1, count - 1))
@@ -434,19 +438,12 @@ for name, count in clips.items():
             bob = -0.12 * reach
             pitch = 0.24 * reach
             close = 0.58 < p < 0.76
-        elif name == "Settle":
-            hips = ease(0.025, 0.47, p)
-            chest = ease(0.29, 0.80, p)
-            pillow = ease(0.55, 1, p)
-            lean = 0.30 * hips * (1 - chest) - 0.09 * chest
-            bob = -0.31 * hips - 0.36 * chest
-            steps[[0, 2], 0] = 0.65 * hips
-            steps[1, 0] = 0.30 * chest
-            steps[3, 0] = 0.28 * ease(0.35, 0.83, p)
-            pitch = 0.16 * chest + 0.16 * pillow
-            roll = -0.69 * pillow
-            yaw = 0.20 * pillow
-            close = p > 0.72
+        elif lounging:
+            steps, bob, lean, pillow = settle.pose(1 if at_rest else p)
+            pitch = 0.23 * pillow
+            roll = -0.82 * pillow
+            yaw = -0.03 * pillow
+            close = at_rest or p > 0.74
         elif name == "Stretch":
             a = math.sin(math.pi * p)
             steps[[1, 3], 0] = 0.44 * a
@@ -479,14 +476,14 @@ for name, count in clips.items():
             lean,
             hang,
             gallop.gather(p) if name == "Run" else None,
-            ease(0.24, 0.95, p) if name == "Settle" else 0,
+            (1 if at_rest else p) if lounging else None,
         )
         tilted_neck = rotated(
             np.array(neck)[None, :], np.array((0.0, 0.0, 1.38)), lean
         )[0]
         head.location = Vector(tilted_neck) + Vector((shift, 0, bob))
-        if name == "Settle":
-            head.location += Vector((0.34 * pillow, -0.22 * chest, -0.36 * pillow))
+        if lounging:
+            head.location += Vector((0.26 * pillow, -0.52 * pillow, -0.25 * pillow))
         if name == "Run":
             offset = Vector(forward) * (0.23 - 0.065 * fold) + Vector(
                 (0, 0, -0.36 + 0.06 * wave)
@@ -543,8 +540,49 @@ for name, count in clips.items():
             toe = feet[1] + forward * (steps[1, 0] + 0.18) + up * steps[1, 1]
             uv = world_to_camera_view(scene, camera, Vector(toe))
             anchors.append([round(WIDTH * (1 - uv.x), 3), round(122 * (1 - uv.y), 3)])
+        if name == "LoungeLook":
+            for attr, palette in eye_colors:
+                attr.data.foreach_set("color", palette[j if j < 5 else 0])
+            for lid in half_lids:
+                lid.hide_render = j != 5
+            for obj in eye_parts:
+                obj.hide_render = j == 6
+            for obj in closed:
+                obj.hide_render = j != 6
+        if name == "LoungeGroom" and j > 0:
+            # Extend from the true lip in world space towards the nearer
+            # forepaw. The posed cheek and toes occlude the tongue naturally.
+            bpy.context.view_layer.update()
+            parent = head.matrix_world @ tongue.matrix_parent_inverse
+            root = parent @ (lip + Vector((0, -0.098, -0.015)))
+            paw = crouch.parts["paw1"]
+            xyz = crouch.bind["paw1"]
+            pad = (
+                Vector(np.mean(xyz[xyz[:, 2] >= np.quantile(xyz[:, 2], 0.91)], axis=0))
+                + paw.location
+            )
+            pad.y -= 0.10
+            end = root.lerp(pad, float(p))
+            delta = end - root
+            tongue.hide_render = False
+            tongue.location = parent.inverted() @ ((root + end) * 0.5)
+            tongue.rotation_mode = "QUATERNION"
+            tongue.rotation_quaternion = (
+                parent.to_quaternion().inverted() @ delta.to_track_quat("Z", "Y")
+            )
+            tongue.scale = (0.070, 0.037, max(0.025, delta.length * 0.55))
         scene.render.filepath = str(out / f"{name}-{j:02}.png")
-        bpy.ops.render.render(write_still=True)
+        if timeline:
+            timeline.capture(j + 1, crouch, head, [*eye_parts, *closed])
+        else:
+            bpy.ops.render.render(write_still=True)
+    if timeline:
+        timeline.save(crouch, skin)
+    if name == "LoungeLook":
+        for attr, palette in eye_colors:
+            attr.data.foreach_set("color", palette[0])
+        for lid in half_lids:
+            bpy.data.objects.remove(lid, do_unlink=True)
 if run_offsets:
     (out / "run-neck.json").write_text(json.dumps(run_offsets))
 if not selected or "Paw" in selected:

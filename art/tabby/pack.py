@@ -4,7 +4,6 @@ import json
 import sys
 from pathlib import Path
 from PIL import Image, ImageOps
-from settle import register
 
 source, target = map(Path, sys.argv[1:])
 manifest = json.loads((source / "clips.json").read_text())
@@ -17,21 +16,25 @@ sleep = Image.open(Path(__file__).with_name("rest-poses.png")).convert("RGBA")
 rgb = [min(255, ((value + 4) // 8) * 8) for value in range(256)]
 color_table = rgb * 3 + list(range(256))
 for clip, (start, length) in manifest["clips"].items():
-    if clip == "Settle":
-        poses = [
-            ImageOps.mirror(Image.open(source / f"Settle-{i:02}.png").convert("RGBA"))
-            for i in range(length)
-        ]
-        settling = register(poses, sleep.crop((2 * width, 0, 3 * width, height)))
     for i in range(length):
         if clip == "Rest":
             frame = sleep.crop((i * width, 0, (i + 1) * width, height))
-        elif clip == "Settle":
-            frame = settling[i]
         else:
             frame = ImageOps.mirror(
                 Image.open(source / f"{clip}-{i:02}.png").convert("RGBA")
             )
+        if clip in ("LoungeLook", "LoungeGroom"):
+            # Only the eyes or mouth can change once all four paws have settled.
+            # Both the detail and the backing pose use exactly the same camera.
+            regions = (
+                ((139, 130, 183, 175), (183, 159, 223, 199))
+                if clip == "LoungeLook"
+                else ((148, 175, 191, 215),)
+            )
+            detail = Image.new("RGBA", frame.size)
+            for bounds in regions:
+                detail.paste(frame.crop(bounds), bounds[:2])
+            frame = detail
         assert frame.size == (width, height)
         box = frame.getchannel("A").getbbox()
         assert (

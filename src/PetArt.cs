@@ -138,7 +138,7 @@ sealed class PetArt : FrameworkElement
         {
             bool stroked = Activity is Play.Pat or Play.Rub;
             if (Appearance is CatAppearance)
-                LoungeArt.Draw(dc, draw, pose, FacingLeft, stroked);
+                LoungeArt.Draw(dc, pose, FacingLeft, stroked);
             else
             {
                 double settle = pose.Settle * pose.Settle * (3 - 2 * pose.Settle);

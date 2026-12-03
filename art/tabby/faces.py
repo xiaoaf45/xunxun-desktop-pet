@@ -12,11 +12,7 @@ PITCH = (-16, 0, 16)
 EYES = ((0, 0), (-0.074, 0), (0.074, 0), (0, 0.065), (0, -0.065))
 
 
-def bake_faces(scene, head, skin, closed, eye_parts, out, clip):
-    skin.hide_render = True
-    for obj in scene.objects:
-        if obj.parent and obj.parent.name in ("Petting glove", "Yarn ball"):
-            obj.hide_render = True
+def eye_poses(scene, eye_parts):
     globe_data = []
     lids = []
     for eye in (o for o in eye_parts if o.name.startswith("Eye globe")):
@@ -62,6 +58,15 @@ def bake_faces(scene, head, skin, closed, eye_parts, out, clip):
         mesh.free()
         lid.location.y -= 0.018
         lids.append(lid)
+    return globe_data, lids
+
+
+def bake_faces(scene, head, skin, closed, eye_parts, out, clip):
+    skin.hide_render = True
+    for obj in scene.objects:
+        if obj.parent and obj.parent.name in ("Petting glove", "Yarn ball"):
+            obj.hide_render = True
+    globe_data, lids = eye_poses(scene, eye_parts)
     for py, pitch in enumerate(PITCH):
         for hx, yaw in enumerate(YAW):
             head.rotation_euler = (

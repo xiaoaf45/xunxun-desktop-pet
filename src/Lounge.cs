@@ -68,100 +68,37 @@ sealed class LoungeSession(double entered)
 
 static class LoungeArt
 {
-    // Coordinates are in the original curled cell (136 x 122 DIPs). The dark sleeping
-    // lashes form the lower lids. Only the apertures, pupils and tongue are animated.
-    private static readonly Geometry[] apertures = new Geometry[17];
-    private static readonly Geometry[] lashes = new Geometry[17];
-    private static readonly Brush iris = Gradient("#402117", "#BF763B");
-    private static readonly Brush pupil = Gradient("#24130F", "#4E2514");
-    private static readonly Brush ivory = Gradient("#E9CDAA", "#FFF0D7");
-    private static readonly Brush tongueColor = Gradient("#BC655E", "#F5ABA0");
-    private static readonly Geometry tongue = Geometry.Parse(
-        "M-2.4,0 Q-.1,-1.3 2.3,-.1 C3.4,3 1.8,7.4 .7,9.5 Q-.5,12 -2.5,10.4 C-4.3,9 -3.6,6.5 -3,4 Z");
-    private static readonly Pen upper = new(new SolidColorBrush(Color.FromRgb(80, 39, 20)), .86)
-    { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+    private static readonly Rect Cell = new(0, 0, 136, 122);
 
-    static LoungeArt()
-    {
-        upper.Freeze();
-        for (int i = 0; i < apertures.Length; i++)
-        {
-            double v = i / 16d;
-            var a = new Point(0, 0);
-            var b = new Point(20, 0);
-            var l = new Point(4 - 2.4 * v, 2.2 - 14.1 * v);
-            var r = new Point(14 + 3.5 * v, 3.0 - 14.3 * v);
-            var shape = new StreamGeometry();
-            using (var g = shape.Open())
-            {
-                g.BeginFigure(a, true, true);
-                g.BezierTo(l, r, b, true, false);
-                g.BezierTo(new(16, 3 + 3.9 * v), new(3, 2.2 + 4.2 * v), a, true, false);
-            }
-            shape.Freeze(); apertures[i] = shape;
-            var line = new StreamGeometry();
-            using (var g = line.Open()) { g.BeginFigure(a, false, false); g.BezierTo(l, r, b, true, false); }
-            line.Freeze(); lashes[i] = line;
-        }
-    }
-
-    private static Brush Gradient(string top, string bottom)
-    {
-        var b = new LinearGradientBrush((Color)ColorConverter.ConvertFromString(top),
-            (Color)ColorConverter.ConvertFromString(bottom), 90);
-        b.Freeze(); return b;
-    }
-
-    internal static void Draw(DrawingContext dc, PetDrawing draw, LoungePose pose, bool left, bool stroked)
+    internal static void Draw(DrawingContext dc, LoungePose pose, bool left, bool stroked)
     {
         dc.PushTransform(new ScaleTransform(left ? -1 : 1, 1, PetArt.CanvasWidth / 2, 0));
         var frames = TabbyMotion.Assets.Value;
-        if (pose.Settle < 1)
+        double phase = pose.Rise > 0 ? 1 - pose.Rise : pose.Settle;
+        dc.DrawImage(frames.Frame("Settle", phase), Cell);
+
+        if (phase >= 1 && !stroked)
         {
-            dc.DrawImage(frames.Frame("Settle",pose.Settle),new Rect(0,0,136,122));
-            dc.Pop();
-            return;
-        }
-        dc.DrawImage(frames.Frame("Rest", pose.Rise > .5 ? 0 : 1), new Rect(0, 0, 136, 122));
-        if (pose.Rise <= .5)
-        {
-            Vector gaze = new(left ? -pose.Gaze.X : pose.Gaze.X, pose.Gaze.Y);
-            int lid = (int)Math.Round(Math.Clamp(stroked ? 0 : pose.EyesOpen, 0, 1) * 16);
-            if (lid > 0)
+            if (pose.Lick >= .08)
+                dc.DrawImage(frames.Frame("LoungeGroom", pose.Lick), Cell);
+            else if (pose.EyesOpen >= .16)
             {
-                Eye(dc, draw, new(58.9, 64.5), 44, .96, gaze, lid);
-                Eye(dc, draw, new(83.2, 85.8), 27, .90, gaze, lid);
-            }
-            if (pose.Lick > .015 && !stroked)
-            {
-                dc.PushTransform(new TranslateTransform(73.6, 88.5));
-                dc.PushTransform(new RotateTransform(14 + 7 * pose.Lick));
-                dc.PushTransform(new ScaleTransform(.82 + .16 * pose.Lick, pose.Lick));
-                draw.Oval(dc, 0, .25, 2.35, .95, "#A45848");
-                dc.DrawGeometry(tongueColor, null, tongue);
-                draw.Shape(dc, "M0,1 Q-.4,3.9 -1.1,5.2", null, "#D27C72", .42);
-                dc.Pop(); dc.Pop(); dc.Pop();
+                int eye = pose.EyesOpen < .56 ? 5 : Glance(pose.Gaze, left);
+                dc.DrawImage(frames.Frame("LoungeLook", eye / 6d), Cell);
             }
         }
         dc.Pop();
     }
 
-    private static void Eye(DrawingContext dc, PetDrawing draw, Point start, double angle, double scale, Vector gaze, int lid)
+    private static int Glance(Vector gaze, bool left)
     {
-        double radians = angle * Math.PI / 180;
-        double x = 10.4 + 3.1 * (gaze.X * Math.Cos(radians) + gaze.Y * Math.Sin(radians));
-        double y = -1.6 + 1.65 * (-gaze.X * Math.Sin(radians) + gaze.Y * Math.Cos(radians));
-        dc.PushTransform(new TranslateTransform(start.X, start.Y));
-        dc.PushTransform(new RotateTransform(angle));
-        dc.PushTransform(new ScaleTransform(scale, scale));
-        var opening = apertures[lid];
-        dc.DrawGeometry(ivory, null, opening);
-        dc.PushClip(opening);
-        dc.DrawEllipse(iris, null, new Point(x, y + .35), 7.6, 7.9);
-        dc.DrawEllipse(pupil, null, new Point(x + .2, y - .2), 4.95, 5.85);
-        draw.Oval(dc, x - 1.9, y - 2.8, 1.25, 1.45, "#FFF7E5");
-        dc.Pop();
-        dc.DrawGeometry(null, upper, lashes[lid]);
-        dc.Pop(); dc.Pop(); dc.Pop();
+        // Project the pointer onto the eye axes of the tilted, resting head.
+        double x = left ? -gaze.X : gaze.X;
+        double horizontal = .83 * x + .56 * gaze.Y;
+        double vertical = -.56 * x + .83 * gaze.Y;
+        if (Math.Max(Math.Abs(horizontal), Math.Abs(vertical)) < .28) return 0;
+        return Math.Abs(horizontal) > Math.Abs(vertical)
+            ? horizontal < 0 ? 1 : 2
+            : vertical < 0 ? 3 : 4;
     }
 }

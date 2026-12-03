@@ -54,7 +54,7 @@ static class CompanionSelfTest
                 new Pixel(middle.X,host.Top+4),new Pixel(middle.X,host.Bottom-4)})
             {
                 owner.FinishDrop(edge, 0);
-                Assert(owner.IsLounging && pet.Lounge is { Settle: 0 }, "Dropping at a window edge did not start lowering");
+                Assert(owner.IsLounging && pet.Lounge is { Settle: 0 }, $"Dropping at {edge} on fixture {host.Bounds} did not start lowering (edge match {DropEdge.At(edge)})");
                 toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }
             host.WindowState = Forms.FormWindowState.Maximized;
@@ -175,6 +175,23 @@ static class CompanionSelfTest
             byte[]? still = null;
             var pixels = new byte[272 * 244 * 4];
             pet.Measure(new Size(136, 122)); pet.Arrange(new Rect(0, 0, 136, 122));
+            // The last moving frame and the closed, petted resting frame must
+            // coincide, including after mirroring the pet to face the other way.
+            foreach (bool left in new[] { false, true })
+            {
+                byte[]? contact = null;
+                foreach (double settle in new[] { .999, 1.0 })
+                {
+                    var pose = new LoungePose(default, 0, 0, 0, settle);
+                    var visual = new DrawingVisual();
+                    using (var context = visual.RenderOpen()) LoungeArt.Draw(context, pose, left, contact != null);
+                    var sample = new RenderTargetBitmap(272, 244, 192, 192, PixelFormats.Pbgra32);
+                    sample.Render(visual);
+                    sample.CopyPixels(pixels, 272 * 4, 0);
+                    contact ??= (byte[])pixels.Clone();
+                    Assert(contact.AsSpan().SequenceEqual(pixels), "A paw, tail or face changed at the end of lowering");
+                }
+            }
             for (int i = 0; i < 108; i++)
             {
                 double t = i / 9d;
@@ -189,8 +206,8 @@ static class CompanionSelfTest
                 for (int y = 0; still != null && y < 244; y++)
                 {
                     int row = y * 272 * 4;
-                    int left = y is >= 105 and < 208 ? 106 * 4 : 272 * 4;
-                    int right = left == 272 * 4 ? left : 212 * 4;
+                    int left = y is >= 129 and < 216 ? 138 * 4 : 272 * 4;
+                    int right = left == 272 * 4 ? left : 224 * 4;
                     Assert(pixels.AsSpan(row, left).SequenceEqual(still.AsSpan(row, left)) &&
                         pixels.AsSpan(row + right, 272 * 4 - right).SequenceEqual(still.AsSpan(row + right, 272 * 4 - right)),
                         "A body or tail pixel shifted during the resting expression");
