@@ -5,6 +5,7 @@ import math
 import bmesh
 import bpy
 import numpy as np
+from back_coat import BackCoat
 from mathutils import Quaternion, Vector, kdtree
 
 # Sacrum through the cream tip, measured in the bind pose of Tabby.blend.
@@ -171,7 +172,7 @@ def painted_mesh(label, vertices, faces, material, colors, tree, undercoat=None)
             cream = ease(0.16, 0.33, sampled[:, 2] / np.maximum(0.02, sampled[:, 0]))
             repair = np.maximum(
                 repair,
-                cream * ease(0.34, 0.56, vertices[:, 2]) * ease(0.012, 0.075, distance),
+                cream * ease(0.34, 0.56, vertices[:, 2]),
             )
         if label.startswith("paw"):
             repair = np.zeros(len(vertices))
@@ -211,24 +212,13 @@ class Crouch:
                     bind[name + "_faces"].tolist(),
                     bind[name + "_pigment"],
                 )
-        # The thigh nestles against the flank as the cat sits onto one hip.
-        # This volume stays inside the standing torso until the hock folds.
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=72, ring_count=48)
-        haunch = bpy.context.object
-        haunch.name = "Curled haunch"
-        haunch.data.materials.append(material)
-        uv = np.array([v.co[:] for v in haunch.data.vertices])
-        # Tilt the crown toward the shoulder while the underside curves back.
-        uv[:, 0] -= 0.23 * uv[:, 2]
-        haunch.data.vertices.foreach_set("co", uv.astype("f").ravel())
-        rgb = self.haunch_pigment(uv)
-        paint = haunch.data.color_attributes.new(
-            name=pigment.name, type="FLOAT_COLOR", domain="POINT"
-        )
-        paint.data.foreach_set(
-            "color", np.column_stack((rgb, np.ones(len(rgb)))).astype("f").ravel()
-        )
-        self.parts["haunch"] = haunch
+            self.back = BackCoat(
+                self.bind["trunk"],
+                self.parts["trunk"].data,
+                material,
+                bind["coat_chart"],
+                bind["trunk_pigment"],
+            )
         coords = tube(BIND)
         faces = []
         for base in range(0, len(coords) - 33, 32):
@@ -244,32 +234,11 @@ class Crouch:
         # Join the fitted coat volumes in pose space, so the elbow and stifle
         # read as fur-covered joints. The four toe pads keep their bind detail.
         self.surface = None
-        self.tone = material
+        self.tone = self.back.material
         self.pigment_name = pigment.name
         self.phase = None
         for label, obj in self.parts.items():
             obj.hide_render = not label.startswith("paw")
-
-    @staticmethod
-    def haunch_pigment(uv):
-        # Bind the bands to the surface of the rounded hip.
-        x, y, z = uv.T
-        a = np.arctan2(x, -y)
-        cream = np.array([0.90, 0.33, 0.045])
-        russet = np.array([0.62, 0.16, 0.016])
-        bands = np.zeros(len(x))
-        for height, tilt, width in [
-            (0.63, -0.21, 0.12),
-            (0.21, -0.12, 0.105),
-            (-0.27, 0.12, 0.105),
-        ]:
-            arc = height + tilt * np.sin(a) + 0.08 * np.cos(1.6 * a)
-            span = 1 - ease(0.02, 1.24, abs(a - 0.61))
-            bands = np.maximum(
-                bands,
-                (1 - ease(width * span, width * span + 0.065, abs(z - arc))) * span,
-            )
-        return cream + (russet - cream) * bands[:, None]
 
     def apply(self, p):
         if self.phase == p:
@@ -289,10 +258,16 @@ class Crouch:
             obj.data.vertices.foreach_set("co", np.asarray(verts, dtype="f").ravel())
             obj.data.update()
 
-        set_vertices(self.parts["trunk"], spine(self.bind["trunk"]))
+        fold = ease(0.06, 0.79, p)
+        body = self.back.pose(fold, spine)
+        set_vertices(self.parts["trunk"], body)
         for i, (hip, knee, ankle) in enumerate(self.joints):
             step, lift = steps[i]
-            H = spine(hip)
+            H = (
+                self.back.hip(hip, ease(0.03, 0.61, p), spine)
+                if i % 2 == 0
+                else spine(hip)
+            )
             target = ankle + FORWARD * step + UP * lift
             if i % 2 == 0:
                 target += (
@@ -304,7 +279,9 @@ class Crouch:
             # Stifles swing forward and outward, elbows fold back under the chest.
             pole = (FORWARD if i % 2 == 0 else -FORWARD) + (
                 1 if i < 2 else -1
-            ) * np.array([0.561, -0.828, 0]) * 0.36
+            ) * np.array([0.561, -0.828, 0]) * (
+                0.36 - 0.86 * fold if i % 2 == 0 else 0.36
+            )
             bend_dir = unit(pole - axis * np.dot(pole, axis))
             span = np.linalg.norm(target - H)
             a, b = np.linalg.norm(knee - hip), np.linalg.norm(ankle - knee)
@@ -336,14 +313,7 @@ class Crouch:
                 obj.location = Vector(C) - q @ Vector(A)
             self.parts[f"paw{i}"].location = target - ankle
         folded = ease(0.12, 0.84, p)
-        haunch = self.parts["haunch"]
-        haunch.location = (1 - folded) * np.array(
-            [0.47, 0.10, 1.21]
-        ) + folded * np.array([0.32, -0.48, 0.95])
-        haunch.scale = (1 - folded) * np.array([0.42, 0.34, 0.34]) + folded * np.array(
-            [0.86, 0.69, 0.89]
-        )
-        self.merge_coat()
+        self.merge_coat(body)
         joints = [spine(BIND[0]) + folded * np.array([-0.072, -0.47, -0.179])]
         for i, direction in enumerate(DIRECTIONS):
             # Expose the side of the tail through the middle of the sweep.
@@ -377,13 +347,23 @@ class Crouch:
                 tangent[:2] = unit(tangent[:2]) * math.sqrt(1 - dz * dz)
                 tangent[2] = dz
             joints.append(joints[-1] + tangent * LENGTHS[i])
+        # The root comes round from behind the haunch. Work backwards from
+        # the outer bend, leaving the tip at its planned contact on the paw.
+        proximal = np.diff(np.asarray(joints[:4]), axis=0)
+        tuck = ease(0.47, 0.82, p)
+        for i, angle in ((2, 0.16), (1, 0.40), (0, 0.64)):
+            dx, dy, dz = proximal[i]
+            c, s = math.cos(angle * tuck), math.sin(angle * tuck)
+            joints[i] = joints[i + 1] - np.array(
+                [dx, c * dy + s * dz, -s * dy + c * dz]
+            )
         set_vertices(self.tail, tube(np.array(joints), ease(0.28, 0.90, p)))
         if not np.allclose(
             np.linalg.norm(np.diff(joints, axis=0), axis=1), LENGTHS, atol=1e-6
         ):
             raise ValueError(f"Tail changed length at {p}")
 
-    def merge_coat(self):
+    def merge_coat(self, body):
         bpy.context.view_layer.update()
         shell = bmesh.new()
         for label, part in self.parts.items():
@@ -442,4 +422,5 @@ class Crouch:
                 )
                 paint[:, ch] += 0.56 * (neighbors - paint[:, ch])
         colors.data.foreach_set("color", paint.ravel())
+        self.back.bind_surface(mesh, body)
         mesh.update()

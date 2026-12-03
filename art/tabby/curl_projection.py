@@ -1,4 +1,4 @@
-﻿"""Project anatomic landmarks through Blender's camera for the painted resting pose."""
+"""Project anatomic landmarks through Blender's camera for the painted resting pose."""
 
 from pathlib import Path
 
@@ -10,13 +10,14 @@ class CurlProjection:
     def __init__(self, directory, head, rig):
         self.directory = Path(directory) / "curl-projection"
         self.directory.mkdir(parents=True, exist_ok=True)
+        self.back_points = rig.back.landmarks
         self.parts = {
             "head": [
                 o
                 for o in head.children
                 if o.name.startswith(("Head | rounded", "Ear |", "Nose |"))
             ],
-            "body": [rig.parts["haunch"]],
+            "body": [rig.parts["trunk"]],
             "feet": [rig.parts["paw1"], rig.parts["paw3"]],
             "tail": [rig.tail],
         }
@@ -35,6 +36,8 @@ class CurlProjection:
                     rings = coords[:-1].reshape(-1, 32, 3)
                     coords = np.vstack((rings.mean(axis=1)[:43:6], coords[-1]))
                 else:
+                    if name == "body":
+                        coords = coords[self.back_points]
                     coords = coords[:: max(1, len(coords) // 64)]
                 matrix = view @ np.array(obj.matrix_world)
                 local = coords @ matrix[:3, :3].T + matrix[:3, 3]

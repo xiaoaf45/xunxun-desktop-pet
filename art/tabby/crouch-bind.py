@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 import numpy as np
 from skimage.measure import marching_cubes
+from coat_chart import make_coat_chart
 
 
 def ease(a, b, x):
@@ -114,7 +115,7 @@ def sample(label, field, axes):
     result[label + "_faces"] = f.astype("i")
 
 
-result = {}
+result = {"coat_chart": make_coat_chart()}
 
 
 def torso(p):
