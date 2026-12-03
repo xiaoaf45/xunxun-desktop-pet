@@ -24,64 +24,60 @@ static class CompanionSelfTest
             var pet = ((Canvas)owner.Surface).Children.OfType<PetArt>().Single();
             var screens = Forms.Screen.AllScreens;
             var work = Forms.Screen.PrimaryScreen!.WorkingArea;
-            var partialFrame = new System.Drawing.Rectangle(-850, 12, 1530, 710);
-            var secondary = new System.Drawing.Rectangle(-1280, 0, 1280, 900);
-            Assert(WindowPerch.Place(partialFrame, secondary, 1, 1.5, -20, 84, out var innerPoint, out bool inner)
-                && inner && innerPoint.X <= secondary.Right - 96 && innerPoint.Y >= 12 + 32 + 126,
-                "The 150% monitor did not have enough room for the pet or caption");
             using var host = new Forms.Form
             {
-                Text = "XunXun ledge fixture",
-                Width = 550,
-                Height = 260,
-                StartPosition = Forms.FormStartPosition.Manual,
-                ShowInTaskbar = false,
-                TopMost = true
+                Text = "XunXun fullscreen fixture",
+                FormBorderStyle = Forms.FormBorderStyle.None,
+                WindowState = Forms.FormWindowState.Maximized,
+                ShowInTaskbar = false
             };
-            host.Location = new Pixel(work.Left + 90, work.Top + 190);
             host.Show();
-            host.BringToFront();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            Pixel Drop() => new(host.Left + host.Width / 2, host.Top + 4);
-            Assert(!owner.AttachAt(new Pixel(host.Left + 100, host.Top + 120), 0), "Window body accepted as a ledge");
-            Assert(owner.AttachAt(Drop(), 0), "Could not mount a native captioned window");
-            Assert(pet.PerchTime is >= 0 and < .1, "Climb did not start");
+            owner.PlaceAnchor(new Point(work.Left + work.Width / 2, work.Top + work.Height / 2), 0);
+            var toggle = pet.ContextMenu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "趴下陪我"));
+            toggle.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert(owner.IsLounging, "Could not enter lounge over maximized host");
+            void Pointer(double x, double y, double t)
+            {
+                var pixel = owner.PointToScreen(new Point(288 + x, 219 + y));
+                owner.AdvanceMotion(new Pixel((int)pixel.X, (int)pixel.Y), t, 1 / 30d);
+            }
             void Tick(double t) => owner.AdvanceMotion(Forms.Cursor.Position, t, 1 / 30d);
-            owner.Topmost = false; owner.Topmost = true;
+            double visit = 0;
             foreach (var screen in screens)
             {
-                owner.ResizePet(screen.Primary ? 1 : .5, 1);
+                if (visit > 0) { owner.ToggleLounge(visit); owner.ToggleLounge(visit); }
                 var area = screen.WorkingArea;
-                host.SetBounds(area.Left + 70, area.Top + 180, Math.Min(590, area.Width - 110), 250);
-                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-                for (int i = 0; i < 4; i++) { Tick(1.5 + i * .04); await Dispatcher.Yield(DispatcherPriority.Render); }
-                Assert(owner.IsPerched, "Lost the selected host during movement");
-                var paw = pet.PointToScreen(pet.LedgeContact(pet.PerchTime!.Value));
-                Assert(Math.Abs(paw.Y - host.Top) < 10 && paw.X > host.Left && paw.X < host.Right - 100,
-                    $"Paw missed native ledge: {paw}, {host.Bounds}");
-                var captionButton = new Pixel(host.Right - 25, host.Top + 16);
-                Assert(WindowsNative.GetAncestor(WindowFromPoint(captionButton), 2) == host.Handle,
-                    "Pet intercepted the native caption button");
+                owner.PlaceAnchor(new Point(area.Left + area.Width / 2, area.Top + area.Height / 2), 0);
+                var fixedAnchor = owner.ScreenAnchor;
+                owner.ResizePet(screen.Primary ? 1 : .5, 1);
+                bool sawGroom = false;
+                for (int i = 0; i < 1500; i++)
+                {
+                    var t = visit + 1 + i / 30d;
+                    Pointer(260, 50, t);
+                    sawGroom |= pet.Lounge is { Lick: > .75 };
+                    Assert(owner.ScreenAnchor == fixedAnchor && !pet.Walking && pet.Lounge.HasValue,
+                        "Quiet lounging moved or flipped into walking");
+                }
+                Assert(sawGroom, "No occasional grooming stroke");
+                for (int i = 0; i < 14; i++) Pointer(-45, -35, visit + 53 + i / 30d);
+                var eyesLeft = pet.Lounge!.Value.Gaze;
+                for (int i = 0; i < 14; i++) Pointer(45, 35, visit + 54 + i / 30d);
+                Assert(eyesLeft.X < -.35 && eyesLeft.Y < -.2 && pet.Lounge!.Value.Gaze.X > .35 &&
+                    pet.Lounge.Value.Gaze.Y > .2 && owner.ScreenAnchor == fixedAnchor, "Eyes did not track within the fixed pose");
+                Assert(pet.ClickAction(new Point(81, 76), .7) == Play.Pat, "Prone face was not pettable");
+                for (int i = 0; i < 60; i++) Pointer(125 + i * .5, 0, visit + 54.5 + i / 30d);
+                Assert(pet.Walking && pet.Lounge is null && owner.IsLounging && owner.ScreenAnchor != fixedAnchor,
+                    "Pet did not get up and pursue the retreating pointer");
+                Pointer(38, 0, visit + 56.55);
+                visit += 60;
+                Assert(!pet.Walking && pet.Lounge.HasValue && owner.IsLounging, "Pet failed to settle after chasing");
             }
-            var leave = pet.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "离开窗沿"));
-            leave.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            Assert(!owner.IsPerched && owner.AttachAt(Drop(), 2), "Manual detach or reattach failed");
-            host.Top = Forms.Screen.FromHandle(host.Handle).WorkingArea.Top;
-            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            Tick(2);
-            Assert(pet.PointToScreen(new Point(68, 10)).Y >= host.Top - 3, "Perched pet clipped by top of display");
-            host.WindowState = Forms.FormWindowState.Minimized;
-            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            Tick(2.1);
-            Assert(!owner.IsPerched && pet.PerchTime is null, "Minimized host left the pet attached");
-            host.WindowState = Forms.FormWindowState.Normal;
-            host.Top = work.Top + 150;
-            host.BringToFront();
-            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            Assert(owner.AttachAt(Drop(), 2.2), "Could not remount");
             host.Close();
-            Tick(2.3);
-            Assert(!owner.IsPerched, "Closed window left a stale ledge");
+            owner.SetAppearance(PetAppearances.Default);
+            toggle.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert(!owner.IsLounging && pet.Lounge is null, "Manual resume failed");
 
             RenderPoses(directory);
             var virtualWork = new Rect(-1240, 15, 1100, 610);
@@ -128,38 +124,45 @@ static class CompanionSelfTest
                 "Reminder failed to interrupt the round");
             popup!.Close();
             File.WriteAllText(Path.Combine(directory, "companions.txt"),
-                $"PASS: native ledge acquisition, follow/resize across {screens.Length} display(s), top edge, minimize and close; box placement, wrong/right guess, exit, timeout and reminder interruption.");
+                $"PASS: maximized host, fixed sleeping silhouette on {screens.Length} display(s), gaze, grooming, approach, pursuit and settling; box placement, wrong/right guess, exit, timeout and reminder interruption.");
         }
         finally { owner.Close(); }
     }
 
     private static void RenderPoses(string directory)
     {
-        var sprites = TabbyMotion.Assets.Value;
-        for (int frame = 0; frame < 18; frame++)
-        {
-            double phase = frame / 17d;
-            var pad = sprites.LedgePad(phase);
-            var pixel = new byte[4];
-            sprites.Frame("Climb", phase).CopyPixels(new Int32Rect((int)(pad.X * 2),
-                (int)(pad.Y * 2) - 1, 1, 1), pixel, 4, 0);
-            Assert(pixel[3] >= 128, "The climbing paw detached from the ledge");
-        }
         var gallery = new DrawingVisual();
         using (var dc = gallery.RenderOpen())
         {
             var pet = new PetArt();
+            var rest = new LoungeSession(0);
+            byte[]? still = null;
+            var pixels = new byte[272 * 244 * 4];
             pet.Measure(new Size(136, 122)); pet.Arrange(new Rect(0, 0, 136, 122));
-            for (int i = 0; i < 24; i++)
+            for (int i = 0; i < 108; i++)
             {
-                pet.PerchTime = i / 16d;
+                double t = i / 9d;
+                var offset = new Vector(65 * Math.Sin(t * 1.3), 46 * Math.Cos(t * 1.3));
+                rest.Advance(t, 1 / 9d, offset, false, false);
+                pet.Lounge = rest.Pose;
                 pet.InvalidateVisual(); pet.UpdateLayout();
                 var image = new RenderTargetBitmap(272, 244, 192, 192, PixelFormats.Pbgra32);
                 image.Render(pet);
-                dc.DrawImage(image, new Rect(i % 6 * 272, i / 6 * 244, 272, 244));
+                image.CopyPixels(pixels, 272 * 4, 0);
+                still ??= (byte[])pixels.Clone();
+                for (int y = 0; y < 244; y++)
+                {
+                    int row = y * 272 * 4;
+                    int left = y is >= 105 and < 208 ? 106 * 4 : 272 * 4;
+                    int right = left == 272 * 4 ? left : 212 * 4;
+                    Assert(pixels.AsSpan(row, left).SequenceEqual(still.AsSpan(row, left)) &&
+                        pixels.AsSpan(row + right, 272 * 4 - right).SequenceEqual(still.AsSpan(row + right, 272 * 4 - right)),
+                        "A body or tail pixel shifted during the resting expression");
+                }
+                dc.DrawImage(image, new Rect(i % 12 * 272, i / 12 * 244, 272, 244));
             }
         }
-        Save(gallery, 6 * 272, 4 * 244, "ledge.png");
+        Save(gallery, 12 * 272, 9 * 244, "lounge.png");
         var board = new BoxGame(PetAppearances.Default, 0, () => { });
         board.Measure(new Size(board.Width, board.Height));
         board.Arrange(new Rect(0, 0, board.Width, board.Height));

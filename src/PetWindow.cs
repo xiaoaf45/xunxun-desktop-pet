@@ -176,8 +176,8 @@ sealed partial class PetWindow : Window
         };
         menu.Items.Add(appearances);
         AddMenu(menu, "躲猫猫", ToggleBoxes);
-        var leave = AddMenu(menu, "离开窗沿", () => LeaveLedge(clock.Elapsed.TotalSeconds));
-        menu.Opened += (_, _) => leave.Visibility = IsPerched ? Visibility.Visible : Visibility.Collapsed;
+        var restHere = AddMenu(menu, "趴下陪我", () => ToggleLounge(clock.Elapsed.TotalSeconds));
+        menu.Opened += (_, _) => restHere.Header = IsLounging ? "恢复漫游" : "趴下陪我";
         AddMenu(menu, "启动 Claude / Codex", OpenLauncher);
         AddMenu(menu, "任务收件箱", OpenInbox);
         AddMenu(menu, "每日简报", () => briefing?.Show());
@@ -242,12 +242,7 @@ sealed partial class PetWindow : Window
             bool dragged = dragging;
             pet.ReleaseMouseCapture();
             pet.Cursor = PetCursors.Open;
-            if (pickedUp && dragged)
-            {
-                AttachAt(Forms.Cursor.Position, clock.Elapsed.TotalSeconds);
-                return;
-            }
-            if (!pickedUp || pressAction == Play.None) return;
+            if (!pickedUp || dragged || pressAction == Play.None) return;
             StartPlay(pressAction);
             if (pressAction == Play.HighFive)
             {
@@ -318,11 +313,11 @@ sealed partial class PetWindow : Window
         };
         menu.Items.Add(appearances);
         var hideAndSeek = menu.Items.Add("躲猫猫", null, (_, _) => ToggleBoxes());
-        var leave = menu.Items.Add("离开窗沿", null, (_, _) => LeaveLedge(clock.Elapsed.TotalSeconds));
+        var restHere = menu.Items.Add("趴下陪我", null, (_, _) => ToggleLounge(clock.Elapsed.TotalSeconds));
         menu.Opening += (_, _) =>
         {
             hideAndSeek.Text = boxes is null ? "躲猫猫" : "结束躲猫猫";
-            leave.Visible = IsPerched;
+            restHere.Text = IsLounging ? "恢复漫游" : "趴下陪我";
         };
         menu.Items.Add("启动 Claude / Codex", null, (_, _) => OpenLauncher());
         menu.Items.Add("任务收件箱", null, (_, _) => OpenInbox());
@@ -347,7 +342,7 @@ sealed partial class PetWindow : Window
     {
         if (pet.Appearance == appearance) return;
         EndBoxes();
-        LeaveLedge(clock.Elapsed.TotalSeconds);
+        LeaveLounge(clock.Elapsed.TotalSeconds);
         ReleaseHighFivePointer();
         pet.Appearance = appearance;
         ApplyPetScale();
@@ -507,7 +502,7 @@ sealed partial class PetWindow : Window
         if (pressAction == Play.HighFive && shift.Length < 10) moved = false;
         if (!moved && !held) return;
         dragging = true;
-        LeaveLedge(elapsed);
+        lounge?.CancelApproach();
         StartPlay(Play.None);
         pet.IsBeingDragged = true;
         pet.RoamPose = default;
@@ -555,6 +550,8 @@ sealed partial class PetWindow : Window
         pet.HoldingNotice = reminders.HasVisible;
         if (pet.HoldingNotice)
         {
+            if (loungeChasing) RestAfterChase(elapsed);
+            lounge?.CancelApproach();
             HideChaseToy();
             pet.Walking = false;
             pet.AdvanceWalk(default);
@@ -571,7 +568,7 @@ sealed partial class PetWindow : Window
             game.Advance(Math.Max(0,elapsed-boxesStarted));
             return;
         }
-        if (FollowLedge(elapsed)) return;
+        if (AdvanceLounge(cursor, elapsed, frame)) return;
         var point = ScreenAnchor;
         var screen = Forms.Screen.FromPoint(new System.Drawing.Point((int)point.X, (int)point.Y));
         UpdateDesktop(elapsed, screen);
@@ -658,6 +655,12 @@ sealed partial class PetWindow : Window
             activeDisplay.Frame, DesktopRect(pointerScreen.Bounds), bounds, WalkBounds(pointerArea));
         bool following = roam.TrackPointer(position, pointer,
             pointerArea.Contains(pointer) && (sameScreen || crossing is not null), elapsed);
+        if (loungeChasing && (!following || pointerDistance <= 62 * 62 || dragging ||
+            pet.IsMouseCaptured || pet.IsMouseOver || playTray.IsMouseOver || pet.Activity != Play.None))
+        {
+            RestAfterChase(elapsed);
+            return pointerDistance;
+        }
         pet.LookAt = near || following ? towardsPointer : default;
         pet.PointerPose = PointerPose.None;
         if (pet.Activity == Play.None && !dragging && pet.Appearance is not ISpritePetAppearance)
@@ -780,7 +783,7 @@ sealed partial class PetWindow : Window
 
     private void RevealPlay()
     {
-        if (ledge is not null || boxes is not null) return;
+        if (boxes is not null) return;
         playTray.Visibility = Visibility.Visible;
         OfferPlayBriefly();
     }

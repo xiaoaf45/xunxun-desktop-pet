@@ -121,7 +121,6 @@ def pose_body(targets, bob, tail, lean, hang, gather=None):
         result = rotated(result, np.array(neck), hang)
     skin.data.vertices.foreach_set("co", (result - origin).astype("f").ravel())
     skin.data.update()
-    return result
 
 
 def mat(name, rgb, rough=0.55):
@@ -293,12 +292,9 @@ clips = {
     "Look": 147,
     "Focus": 147,
     "Feed": 32,
-    "Climb": 18,
-    "Perch": 20,
 }
 meta = {}
 anchors = []
-ledge_pads = []
 for name, count in clips.items():
     meta[name] = [sum(v[1] for v in meta.values()), count]
     selected = sys.argv[sys.argv.index("--") + 2 :]
@@ -323,7 +319,7 @@ for name, count in clips.items():
         bake_faces(scene, head, skin, closed, eye_parts, out, name)
         continue
     for j in range(count):
-        loop = name in ("Walk", "ShortWalk", "Drag", "Run", "Perch")
+        loop = name in ("Walk", "ShortWalk", "Drag", "Run")
         p = j / (count if loop else max(1, count - 1))
         wave = math.sin(p * math.tau)
         steps = np.zeros((4, 2))
@@ -426,25 +422,6 @@ for name, count in clips.items():
             bob = -0.22 + 0.085 * math.cos(2 * math.pi * p)
             lean = -0.095 * math.sin(2 * math.pi * (p - 0.05))
             tail = 0.08 * wave
-        elif name in ("Climb", "Perch"):
-            climb = name == "Climb"
-            pull = ease(0.15, 0.79, p) if climb else 1
-            settle = ease(0.60, 1, p) if climb else 1
-            # Forepaws hold the rim; the hind feet kick up one after the other.
-            steps[[1, 3], 0] = 0.24 + 0.23 * (1 - pull)
-            steps[[1, 3], 1] = (0.87 * (1 - pull), 0.78 * (1 - pull))
-            steps[[0, 2], 0] = 0.49 * settle
-            if climb:
-                steps[[0, 2], 1] = (
-                    0.48 * bell(p, 0.43, 0.14),
-                    0.52 * bell(p, 0.56, 0.14),
-                )
-            lean = 0.26 + 0.15 * (1 - pull)
-            bob = -0.37 * settle
-            pitch = -0.13 * (1 - pull) + 0.06 * settle
-            yaw = 0.08 * settle
-            tail = 0.15 * math.sin(p * math.pi) if climb else 0.23 * wave
-            close = not climb and j == 15
         elif name == "Drag":
             hang = 0.58 + 0.075 * wave
             for i in range(4):
@@ -458,16 +435,9 @@ for name, count in clips.items():
             roll = 0.12 * math.cos(p * math.tau)
             pitch = 0.11
             tail = 0.41 * math.sin(p * math.tau - 0.8)
-        coat = pose_body(
+        pose_body(
             steps, bob, tail, lean, hang, gallop.gather(p) if name == "Run" else None
         )
-        if name == "Climb" or (name == "Perch" and j == 0):
-            forepaw = coat[(weights[:, 1] > .98) & (z < .22)]
-            view_up = camera.matrix_world.to_quaternion() @ Vector((0, 1, 0))
-            heights = forepaw @ np.array(view_up)
-            sole = forepaw[heights <= heights.min() + .015].mean(axis=0)
-            uv = world_to_camera_view(scene, camera, Vector(sole))
-            ledge_pads.append([round(WIDTH * (1 - uv.x), 3), round(122 * (1 - uv.y), 3)])
         tilted_neck = rotated(
             np.array(neck)[None, :], np.array((0.0, 0.0, 1.38)), lean
         )[0]
@@ -532,8 +502,6 @@ for name, count in clips.items():
         bpy.ops.render.render(write_still=True)
 if run_offsets:
     (out / "run-neck.json").write_text(json.dumps(run_offsets))
-if ledge_pads and (not selected or {"Climb", "Perch"}.issubset(selected)):
-    (out / "ledge-pads.json").write_text(json.dumps(ledge_pads))
 if not selected or "Paw" in selected:
     (out / "clips.json").write_text(
         json.dumps(

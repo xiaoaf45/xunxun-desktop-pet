@@ -46,6 +46,13 @@ sealed class DesktopRoam(Random? random = null)
         followUntil = 0;
     }
 
+    internal void BeginPursuit(Point pointer, double time)
+    {
+        pointerSample = pointer;
+        followUntil = time + 2.2;
+        sampleAt = time + .09;
+    }
+
     public bool TrackPointer(Point position, Point pointer, bool reachable, double time)
     {
         double distance = (pointer - position).LengthSquared;

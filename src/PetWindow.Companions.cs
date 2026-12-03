@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,59 +9,70 @@ namespace XunXun;
 
 sealed partial class PetWindow
 {
-    private WindowPerch? ledge;
-    private double attachedAt;
+    private LoungeSession? lounge;
+    private bool loungeChasing;
     private BoxGame? boxes;
     private Task<Rect[]>? pendingBoxStart;
     private double boxesStarted;
     private const double GameLeft = 121, GameTop = 116;
 
-    internal bool IsPerched => ledge is not null;
+    internal bool IsLounging => lounge is not null;
     internal BoxGame? Boxes => boxes;
 
-    internal bool AttachAt(Pixel drop, double now)
+    internal void ToggleLounge(double now)
     {
-        if (reminders.HasVisible || boxes is not null || WindowPerch.At(drop) is not { } chosen)
-            return false;
+        if (lounge is not null) { LeaveLounge(now); return; }
+        if (reminders.HasVisible || dragging || pet.IsMouseCaptured) return;
+        EndBoxes();
         StopCompanionMotion(now);
-        ledge = chosen;
-        attachedAt = now;
+        lounge = new LoungeSession(now);
+        pet.Lounge = lounge.Pose;
         playTray.Visibility = Visibility.Collapsed;
-        return FollowLedge(now);
-    }
-
-    private bool FollowLedge(double now)
-    {
-        if (ledge is null) return false;
-        double elapsed = Math.Max(0, now - attachedAt);
-        var pad = pet.LedgeContact(elapsed);
-        if (!ledge.TryPosition(112 * petScale.ScaleY, out var goal, out var inner))
-        {
-            LeaveLedge(now);
-            return false;
-        }
-        pet.PerchTime = elapsed;
-        pet.InnerLedge = inner;
-        // Convert the screen-space target through the current presentation source.
-        // A following tick reconciles rounding if Windows has just changed this window's DPI.
-        Point local = PointFromScreen(new Point(goal.X, goal.Y));
-        Point paw = pet.TranslatePoint(pad, this);
-        Vector shift = local - paw;
-        if (Math.Abs(shift.X) > .3) Left += shift.X;
-        if (Math.Abs(shift.Y) > .3) Top += shift.Y;
         pet.InvalidateVisual();
-        return true;
     }
 
-    private void LeaveLedge(double now)
+    private bool AdvanceLounge(Pixel cursor, double now, double frame)
     {
-        if (ledge is null) return;
-        pet.PerchTime = null;
-        ledge = null;
-        roam.Reset(now);
+        if (lounge is null || loungeChasing) return false;
+        var pointer = DesktopPoint(new Point(cursor.X, cursor.Y));
+        var face = pet.TranslatePoint(new Point(pet.FacingLeft ? 58 : 78, 77), this);
+        face.Offset(Left, Top);
+        var pointerScreen = Forms.Screen.FromPoint(cursor);
+        var anchor = ScreenAnchor;
+        var screen = Forms.Screen.FromPoint(new Pixel((int)anchor.X, (int)anchor.Y));
+        bool reachable = screen.DeviceName == pointerScreen.DeviceName || DesktopRoam.FindCrossing(face,
+            DesktopRect(screen.Bounds), DesktopRect(pointerScreen.Bounds),
+            WalkBounds(DesktopRect(screen.WorkingArea)), WalkBounds(DesktopRect(pointerScreen.WorkingArea))) != null;
+        bool playing = dragging || pet.IsMouseCaptured || pet.Activity != Play.None || pet.ContextMenu?.IsOpen == true;
+        bool pursue = lounge.Advance(now, frame, pointer - face, playing, reachable && pointerScreen.WorkingArea.Contains(cursor)
+            && !playing && !pet.IsMouseOver && !playTray.IsMouseOver);
+        pet.Lounge = lounge.Pose;
+        if (!pursue) return true;
+        loungeChasing = true;
+        pet.Lounge = null;
+        roam.BeginPursuit(pointer, now);
+        return false;
     }
 
-    private void StopCompanionMotion(double now)
+    private void RestAfterChase(double now)
+    {
+        StopCompanionMotion(now, stopActivity: false);
+        loungeChasing = false;
+        lounge = new LoungeSession(now);
+        pet.Lounge = lounge.Pose;
+    }
+
+    private void LeaveLounge(double now)
+    {
+        if (lounge is null) return;
+        lounge = null;
+        loungeChasing = false;
+        pet.Lounge = null;
+        roam.Reset(now);
+        pet.InvalidateVisual();
+    }
+
+    private void StopCompanionMotion(double now, bool stopActivity = true)
     {
         HideChaseToy();
         ReleaseHighFivePointer();
@@ -69,8 +80,11 @@ sealed partial class PetWindow
         catPointer.Reset();
         roam.Reset(now);
         pet.AdvanceWalk(default);
-        pet.Activity = Play.None;
-        napButton.Content = "小睡";
+        if (stopActivity)
+        {
+            pet.Activity = Play.None;
+            napButton.Content = "小睡";
+        }
         pet.Walking = chasingFast = false;
         pet.PointerPose = PointerPose.None;
         pet.RunPhase = -1;
@@ -124,7 +138,7 @@ sealed partial class PetWindow
             BoxMessage("这一屏放不下纸箱，换块空地试试");
             return false;
         }
-        LeaveLedge(now);
+        LeaveLounge(now);
         StopCompanionMotion(now);
         pet.Visibility = Visibility.Hidden;
         playTray.Visibility = Visibility.Collapsed;

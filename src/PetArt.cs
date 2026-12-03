@@ -102,9 +102,7 @@ sealed class PetArt : FrameworkElement
     private double lastWalkAt;
     internal CatLook CatLook { get; set; }
     internal double RunPhase { get; set; } = -1;
-    internal double? PerchTime { get; set; }
-    internal bool InnerLedge { get; set; }
-    internal const double ClimbDuration = .88;
+    internal LoungePose? Lounge { get; set; }
     public Vector LookAt { get; set; }
     public PointerPose PointerPose { get; set; }
 
@@ -136,9 +134,24 @@ sealed class PetArt : FrameworkElement
             DrawNoticePose(dc);
             return;
         }
-        if (PerchTime is { } perched && Activity == Play.None && !IsBeingDragged)
+        if (Lounge is { } pose && Activity is (Play.None or Play.Pat or Play.Rub) && !IsBeingDragged)
         {
-            DrawPerch(dc, perched);
+            bool stroked = Activity is Play.Pat or Play.Rub;
+            if (Appearance is CatAppearance)
+                LoungeArt.Draw(dc, draw, pose, FacingLeft, stroked);
+            else
+            {
+                dc.PushTransform(new ScaleTransform(FacingLeft ? -1 : 1, .78, CanvasWidth/2, 106));
+                var restingGaze = new Vector((FacingLeft ? -1 : 1)*pose.Gaze.X*4,pose.Gaze.Y*2);
+                VectorAppearance.DrawBody(dc, draw, new PetPose(0,0,0,0,stroked ? PetExpression.Happy : PetExpression.Neutral,
+                    restingGaze,0,stroked,pose.EyesOpen < .25));
+                dc.Pop();
+            }
+            if (stroked)
+            {
+                double t = Math.Clamp(PlayTime/Activity.Duration(),0,1);
+                Heart(dc,69,54-14*t,.52,Math.Sin(t*Math.PI));
+            }
             return;
         }
         if (Appearance is ISpritePetAppearance sprite)
@@ -232,39 +245,6 @@ sealed class PetArt : FrameworkElement
             DrawPaw(dc, paw.X, paw.Y, -15);
         }
         if (FacingLeft) dc.Pop();
-    }
-
-    internal Point LedgeContact(double seconds)
-    {
-        double p = Math.Clamp(seconds / ClimbDuration, 0, 1);
-        var pad = Appearance is CatAppearance ? TabbyMotion.Assets.Value.LedgePad(p)
-            : new Point(87, 76 + 30 * p);
-        return FacingLeft ? new Point(CanvasWidth - pad.X, pad.Y) : pad;
-    }
-
-    private void DrawPerch(DrawingContext dc, double seconds)
-    {
-        double p = Math.Clamp(seconds / ClimbDuration, 0, 1);
-        dc.PushTransform(new ScaleTransform(FacingLeft ? -1 : 1, 1, CanvasWidth / 2, 0));
-        if (InnerLedge)
-        {
-            dc.PushTransform(new TranslateTransform(0, LedgeContact(seconds).Y));
-            draw.Shape(dc, "M31,1 Q65,-1 101,1 L99,4 Q64,6 33,4 Z", "#D9BA92", "#9F805F", 1);
-            dc.Pop();
-        }
-        if (Appearance is CatAppearance)
-        {
-            var frame = p < 1 ? TabbyMotion.Assets.Value.Frame("Climb", p)
-                : TabbyMotion.Assets.Value.Frame("Perch", (seconds - ClimbDuration) / 3.6, true);
-            dc.DrawImage(frame, new Rect(0, 0, CanvasWidth, 122));
-        }
-        else
-        {
-            VectorAppearance.DrawBody(dc, draw, new PetPose(0, 4 * Math.Sin(Math.PI * p), 0,
-                6 * Math.Sin(seconds * 3), PetExpression.Happy, default, 0, false, seconds % 4 > 3.8));
-            if (p < 1) DrawPaw(dc, 87, 70 + 30 * p, -15);
-        }
-        dc.Pop();
     }
 
     internal void DrawBoxGuest(DrawingContext dc, double seconds, double tap, bool diving)
@@ -486,6 +466,8 @@ sealed class PetArt : FrameworkElement
     {
         if (Activity == Play.Nap) return Play.Wake;
         if (HoldingNotice || Activity == Play.HighFive) return Play.None;
+        if (Lounge.HasValue && Activity is (Play.None or Play.Pat or Play.Rub))
+            return OnHead(local) ? Play.Pat : Play.None;
         Point pad = HighFiveContact(0);
         bool offered = PointerPose == PointerPose.Paw;
         if (offered && Appearance is VectorPetAppearance)
@@ -511,7 +493,8 @@ sealed class PetArt : FrameworkElement
     {
         double x = FacingLeft ? CanvasWidth - local.X : local.X;
         bool cat = Appearance is CatAppearance;
-        double dx = (x - (cat ? 81 : 75)) / 30, dy = (local.Y - (cat ? 44 : 57)) / 24;
+        double headY = Lounge.HasValue ? (cat ? 75 : 68) : (cat ? 44 : 57);
+        double dx = (x - (cat ? 81 : 75)) / 30, dy = (local.Y - headY) / 24;
         return dx * dx + dy * dy <= 1;
     }
 

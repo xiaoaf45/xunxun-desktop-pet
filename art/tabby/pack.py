@@ -8,7 +8,6 @@ from PIL import Image, ImageOps
 source, target = map(Path, sys.argv[1:])
 manifest = json.loads((source / "clips.json").read_text())
 manifest["runNeck"] = json.loads((source / "run-neck.json").read_text())
-manifest["ledgePads"] = json.loads((source / "ledge-pads.json").read_text())
 count = sum(length for _, length in manifest["clips"].values())
 width, height, columns = 272, 244, 20
 sheet = Image.new("RGBA", (columns * width, (count + columns - 1) // columns * height))
