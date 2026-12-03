@@ -13,6 +13,7 @@ from scipy.ndimage import (
     distance_transform_edt,
     gaussian_filter,
     map_coordinates,
+    maximum_filter,
 )
 
 
@@ -208,6 +209,7 @@ class CurlArt:
                 return image(self.closed)
             weights = np.zeros(SIZE[::-1], np.float32)
             rgb = np.zeros((*SIZE[::-1], 3), np.float32)
+            front = np.zeros_like(weights)
             for name in ("body", "feet", "tail", "head"):
                 target = self.terminal[name]
                 if name == "tail":
@@ -220,6 +222,8 @@ class CurlArt:
                 paint = np.stack(
                     [sample(color[:, :, ch], x, y) for ch in range(3)], axis=2
                 )
+                if name in ("feet", "head"):
+                    front = np.maximum(front, a)
                 if name == "head":
                     head_uv = (x, y)
                 rgb = rgb * (1 - a[:, :, None]) + paint * a[:, :, None]
@@ -239,15 +243,20 @@ class CurlArt:
             coverage < 0.5, return_distances=False, return_indices=True
         )
         painted = rgb[tuple(nearest)]
-        q = smooth(0.76, 0.95, phase)
-        blend = colors_at_edge(raw) * (1 - q) + painted * q
+        # The back settles before the cheek touches the forepaws. Keep one
+        # chin/toe contour during the dip; transfer their paint at contact.
+        rear_mix = smooth(0.79, 0.82, phase)
+        contact_mix = smooth(0.84, 0.92, phase)
+        front = gaussian_filter(maximum_filter(front, size=9), 1.2)
+        q = rear_mix + (contact_mix - rear_mix) * front
+        blend = colors_at_edge(raw) * (1 - q[:, :, None]) + painted * q[:, :, None]
         d = (1 - q) * distance(raw[:, :, 3]) + q * distance(coverage)
         aa = np.clip(0.5 + d, 0, 1)
         aa += (1 - smooth(0, 0.2, q)) * (raw[:, :, 3] - aa) + smooth(0.80, 1, q) * (
             coverage - aa
         )
         if frame in (28, 29):
-            picture, aperture = self.half[2 if frame == 28 else 0]
+            picture, aperture = self.half[1 if frame == 28 else 0]
             # Put only the moving eyelids and eye openings on the bare skull.
             # Keep the cheek and the paw below it fully opaque.
             a = sample(aperture, *head_uv)

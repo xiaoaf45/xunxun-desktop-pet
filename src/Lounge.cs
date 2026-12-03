@@ -6,9 +6,8 @@ namespace XunXun;
 
 readonly record struct LoungePose(Vector Gaze, double EyesOpen, double Lick, double Rise, double Settle);
 
-sealed class LoungeSession(double entered)
+sealed class LoungeSession(double entered, double settleSeconds)
 {
-    internal const double SettleDuration = 2.8;
     private readonly Random random = Random.Shared;
     private double nextGroom = entered + Random.Shared.NextDouble() * 3 + 7;
     private double nextBlink = entered + 2.8;
@@ -23,7 +22,7 @@ sealed class LoungeSession(double entered)
     {
         double distance = offset.Length;
         bool near = distance <= 78;
-        if (playing || now - entered < SettleDuration)
+        if (playing || now - entered < settleSeconds)
         {
             CancelApproach();
         }
@@ -57,8 +56,8 @@ sealed class LoungeSession(double entered)
         if (groom >= 1.22) nextGroom = now + 16 + random.NextDouble() * 17;
         double rise = risingAt is { } t ? Math.Clamp((now - t) / .35, 0, 1) : 0;
         double alertness = .72 + .28 * Math.Clamp((230 - distance) / 100, 0, 1);
-        double open = Math.Clamp((now - entered - SettleDuration) / .44, 0, 1) * alertness * (1 - blink) * (1 - .95 * lick);
-        Pose = new(gaze, open, lick, rise, Math.Clamp((now-entered)/SettleDuration,0,1));
+        double open = Math.Clamp((now - entered - settleSeconds) / .44, 0, 1) * alertness * (1 - blink) * (1 - .95 * lick);
+        Pose = new(gaze, open, lick, rise, Math.Clamp((now-entered)/settleSeconds,0,1));
         return rise >= 1;
     }
 

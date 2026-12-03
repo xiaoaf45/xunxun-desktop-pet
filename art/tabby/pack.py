@@ -6,11 +6,21 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 from curl_art import CurlArt
+from curl_keys import PLAYBACK_POSES
 
 source, target = map(Path, sys.argv[1:])
 manifest = json.loads((source / "clips.json").read_text())
 manifest["runNeck"] = json.loads((source / "run-neck.json").read_text())
-count = sum(length for _, length in manifest["clips"].values())
+# Source filenames keep Blender's timeline indices. The runtime atlas has
+# contiguous cells, including the two expression clips that follow Settle.
+poses = {
+    name: PLAYBACK_POSES if name == "Settle" else range(length)
+    for name, (_, length) in manifest["clips"].items()
+}
+count = 0
+for name, keys in poses.items():
+    manifest["clips"][name] = [count, len(keys)]
+    count += len(keys)
 width, height, columns = 272, 244, 20
 sheet = Image.new("RGBA", (columns * width, (count + columns - 1) // columns * height))
 sleep = Image.open(Path(__file__).with_name("rest-poses.png")).convert("RGBA")
@@ -27,7 +37,7 @@ rgb = [min(255, ((value + 4) // 8) * 8) for value in range(256)]
 color_table = rgb * 3 + list(range(256))
 closed_pixels = np.asarray(curl.settle(39, sleep))
 for clip, (start, length) in manifest["clips"].items():
-    for i in range(length):
+    for i, source_pose in enumerate(poses[clip]):
         if clip == "LoungeLook":
             frame = curl.eyes(i)
         elif clip == "Rest":
@@ -36,16 +46,19 @@ for clip, (start, length) in manifest["clips"].items():
             )
         else:
             frame = ImageOps.mirror(
-                Image.open(source / f"{clip}-{i:02}.png").convert("RGBA")
+                Image.open(source / f"{clip}-{source_pose:02}.png").convert("RGBA")
             )
             if clip == "Settle":
-                frame = curl.settle(i, frame)
+                if frame.size != (2 * width, 2 * height):
+                    raise ValueError(
+                        f"Rebake Settle pose {source_pose} at double resolution"
+                    )
+                frame = frame.resize((width, height), Image.Resampling.LANCZOS)
+                frame = curl.settle(source_pose, frame)
             elif clip == "LoungeGroom":
                 frame = curl.groom(frame, neutral_groom)
             else:
                 frame = frame.point(color_table)
-        if clip == "Settle" and i < 28:
-            frame = frame.point(color_table)
         if clip in ("LoungeLook", "LoungeGroom"):
             # Nonzero texels replace the base RGBA, including its alpha. Each
             # expression is restored once when the atlas is loaded.
@@ -70,7 +83,7 @@ def packed_cell(clip, index):
 
 # Check the same single sprite the WPF renderer draws, including its original alpha.
 awake = Image.open(Path(__file__).with_name("lounge-awake.png")).convert("RGBA")
-neutral = packed_cell("Settle", 39)
+neutral = packed_cell("Settle", len(PLAYBACK_POSES) - 1)
 detail = packed_cell("LoungeLook", 0)
 neutral.paste(detail, mask=detail.getchannel("A").point(lambda a: 255 if a else 0))
 if neutral.tobytes() != awake.tobytes():

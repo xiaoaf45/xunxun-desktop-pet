@@ -31,7 +31,8 @@ sealed partial class PetWindow
         EndBoxes();
         bool alreadyAsleep = pet.Activity == Play.Nap && pet.PlayTime >= 1.3;
         StopCompanionMotion(now);
-        lounge = new LoungeSession(alreadyAsleep ? now - LoungeSession.SettleDuration : now);
+        double duration = pet.Appearance.LoungeSettleSeconds;
+        lounge = new LoungeSession(alreadyAsleep ? now - duration : now, duration);
         lounge.Advance(now, 0, default, false, false);
         pet.Lounge = lounge.Pose;
         UpdatePlayLabels();
@@ -77,7 +78,7 @@ sealed partial class PetWindow
     {
         StopCompanionMotion(now, stopActivity: false);
         loungeChasing = false;
-        lounge = new LoungeSession(now);
+        lounge = new LoungeSession(now, pet.Appearance.LoungeSettleSeconds);
         pet.Lounge = lounge.Pose;
     }
 

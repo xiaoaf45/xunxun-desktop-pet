@@ -6,6 +6,8 @@ namespace XunXun;
 
 sealed class CatAppearance() : PetAppearance("ginger-cat", "橘猫"), ISpritePetAppearance
 {
+    public override double LoungeSettleSeconds => 1.05;
+
     private static double Ease(double x)
     {
         x = Math.Clamp(x, 0, 1);

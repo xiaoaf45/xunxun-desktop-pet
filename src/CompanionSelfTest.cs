@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -102,13 +103,16 @@ static class CompanionSelfTest
             owner.FinishDrop(new Pixel(work.Left + 1, work.Top + 60), visit);
             var reminder = owner.TryShowReminder("卧姿提醒", new ReminderView("#FFC395", () => { }));
             owner.PlayReminder(Play.Newspaper);
-            Tick(visit + 1);
+            double duration = pet.Appearance.LoungeSettleSeconds;
+            Tick(visit + duration / 3);
             Assert(reminder?.Window.IsVisible == true && pet.HoldingNotice && pet.Lounge.HasValue
                 && pet.Activity == Play.None, "The reminder replaced the lounge activity");
             var t1 = pet.Lounge!.Value.Settle;
-            Tick(visit + 2);
+            Tick(visit + 2 * duration / 3);
             Assert(t1 > 0 && pet.Lounge.Value.Settle > t1 && pet.Lounge.Value.Settle < 1,
                 "Reminder interrupted the stand-to-curl transition");
+            Tick(visit + duration + 1 / 60d);
+            Assert(pet.Lounge is { Settle: 1 } && owner.IsLounging, "The lowering pose missed its scheduled contact");
             reminder!.Close();
             host.Close();
             owner.SetAppearance(PetAppearances.Default);
@@ -167,6 +171,18 @@ static class CompanionSelfTest
 
     private static void RenderPoses(string directory)
     {
+        var cat = PetAppearances.Default;
+        var lowering = new LoungeSession(0, cat.LoungeSettleSeconds);
+        var visibleFrames = new HashSet<BitmapSource>();
+        for (int tick = 0; tick <= 32; tick++)
+        {
+            double time = tick / 30d;
+            lowering.Advance(time, 1 / 30d, default, false, false);
+            Assert((lowering.Pose.Settle >= 1) == (time >= 1.05), "Unexpected curl duration");
+            visibleFrames.Add(TabbyMotion.Assets.Value.Frame("Settle", lowering.Pose.Settle));
+        }
+        Assert(visibleFrames.Count == 16, "Desktop playback skipped or repeated a selected curl pose");
+
         var portrait = new DrawingVisual();
         using (var context = portrait.RenderOpen())
             LoungeArt.Draw(context, new LoungePose(default, 1, 0, 0, 1), false, false);
@@ -180,7 +196,7 @@ static class CompanionSelfTest
         using (var dc = gallery.RenderOpen())
         {
             var pet = new PetArt();
-            var rest = new LoungeSession(0);
+            var rest = new LoungeSession(0, pet.Appearance.LoungeSettleSeconds);
             byte[]? still = null;
             var pixels = new byte[272 * 244 * 4];
             pet.Measure(new Size(136, 122)); pet.Arrange(new Rect(0, 0, 136, 122));

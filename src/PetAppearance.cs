@@ -18,6 +18,7 @@ abstract class PetAppearance(string id, string name)
 {
     public string Id { get; } = id;
     public string Name { get; } = name;
+    public virtual double LoungeSettleSeconds => 2.8;
 }
 
 abstract class VectorPetAppearance(string id, string name) : PetAppearance(id, name)

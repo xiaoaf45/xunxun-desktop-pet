@@ -15,6 +15,7 @@ out.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(Path(__file__).parent))
 import gallop
 import settle
+from curl_keys import PLAYBACK_POSES
 
 scene = bpy.context.scene
 camera = scene.camera
@@ -320,6 +321,11 @@ for name, count in clips.items():
     meta[name] = [sum(v[1] for v in meta.values()), count]
     if name in ("Rest", "LoungeLook") or (selected and name not in selected):
         continue
+    production_curl = name == "Settle" and timeline is None
+    scene.render.resolution_x, scene.render.resolution_y = (
+        (544, 488) if production_curl else (272, 244)
+    )
+    scene.cycles.samples = 64 if production_curl else 12
     camera.data.ortho_scale = 5.98 if name == "Drag" else 5.65
     if name in ("Look", "Focus"):
         sys.path.insert(0, str(Path(__file__).parent))
@@ -347,7 +353,7 @@ for name, count in clips.items():
 
         projection = CurlProjection(out, head, crouch)
     at_rest = name == "LoungeGroom"
-    for j in range(count):
+    for j in PLAYBACK_POSES if production_curl else range(count):
         loop = name in ("Walk", "ShortWalk", "Drag", "Run")
         p = j / (count if loop else max(1, count - 1))
         wave = math.sin(p * math.tau)
