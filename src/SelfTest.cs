@@ -480,8 +480,9 @@ static class SelfTest
             Require(pet.CaptureMouse(), "Could not capture the pet for a pickup");
             window.UpdatePickup(time + 1, true, default);
             Require(pet.IsBeingDragged, "Holding the captured cat failed to start its struggle");
-            pet.ReleaseMouseCapture();
-            Require(!pet.IsBeingDragged, "The cat kept struggling after release");
+            window.ReleasePressAt(new System.Drawing.Point(work.Right - 2, work.Top + work.Height / 2));
+            Require(!pet.IsBeingDragged && !pet.IsMouseCaptured && window.IsLounging && pet.Lounge is { Settle: 0 },
+                "Captured pickup did not lower the cat after dropping it by a screen edge");
             return true;
         }
         finally { window.Close(); }
@@ -1010,7 +1011,7 @@ static class SelfTest
             };
             if (includeReminderPoses)
                 actions = [(Play.None, 0, PointerPose.None, default(RoamPose), false, "待机"),
-                    .. actions.Where(action => action.Item4.Trick != RoamTrick.Hop),
+                    .. actions.Where(action => action.Item4.Trick != RoamTrick.Hop && action.Item1 != Play.Dance),
                     (Play.Wake, 0.34, PointerPose.None, default(RoamPose), false, "睡醒"),
                     (Play.Drink, 0.9, PointerPose.None, default(RoamPose), false, "喝水"),
                     (Play.Stretch, 0.9, PointerPose.None, default(RoamPose), false, "伸懒腰"),
@@ -1024,7 +1025,6 @@ static class SelfTest
                     {
                         Play.Feed => (.95, "吃零食"),
                         Play.Fetch => (.98, "扑球"),
-                        Play.Dance => (.44, "伸展"),
                         Play.Stretch => (1.42, "伸懒腰"),
                         Play.Umbrella => (2.03, "躲到伞下"),
                         _ when performance.Trick == RoamTrick.Dribble => (time, "拨球"),

@@ -34,9 +34,33 @@ static class CompanionSelfTest
             host.Show();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             owner.PlaceAnchor(new Point(work.Left + work.Width / 2, work.Top + work.Height / 2), 0);
-            var toggle = pet.ContextMenu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "趴下陪我"));
-            toggle.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            Assert(owner.IsLounging, "Could not enter lounge over maximized host");
+            var toggle = ((Canvas)owner.Surface).Children.OfType<Border>().Select(b => b.Child).OfType<StackPanel>()
+                .SelectMany(panel => panel.Children.OfType<Button>()).Single(b => Equals(b.Content, "趴下"));
+            Assert(!pet.ContextMenu.Items.OfType<MenuItem>().Any(m => Equals(m.Header, "趴下陪我")),
+                "Lounge still appears as a duplicate context menu command");
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(owner.IsLounging && Equals(toggle.Content, "起来"), "Lounge button did not enter the resting mode");
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            host.WindowState = Forms.FormWindowState.Normal;
+            host.FormBorderStyle = Forms.FormBorderStyle.Sizable;
+            host.TopMost = true;
+            host.SetBounds(work.Left + 100, work.Top + 150, 540, 280);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var middle = new Pixel(host.Left + host.Width / 2, host.Top + host.Height / 2);
+            owner.PlaceAnchor(new Point(middle.X, middle.Y), 0);
+            owner.FinishDrop(middle, 0);
+            Assert(!owner.IsLounging, "A drop in the middle of a window started lounge");
+            foreach (var edge in new[] {new Pixel(host.Left+3,middle.Y),new Pixel(host.Right-4,middle.Y),
+                new Pixel(middle.X,host.Top+4),new Pixel(middle.X,host.Bottom-4)})
+            {
+                owner.FinishDrop(edge, 0);
+                Assert(owner.IsLounging && pet.Lounge is { Settle: 0 }, "Dropping at a window edge did not start lowering");
+                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            host.WindowState = Forms.FormWindowState.Maximized;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            owner.FinishDrop(new Pixel(work.Right - 1, work.Top + 1), 0);
+            Assert(owner.IsLounging, "Dropping on a maximized edge did not work");
             void Pointer(double x, double y, double t)
             {
                 var pixel = owner.PointToScreen(new Point(288 + x, 219 + y));
@@ -74,9 +98,21 @@ static class CompanionSelfTest
                 visit += 60;
                 Assert(!pet.Walking && pet.Lounge.HasValue && owner.IsLounging, "Pet failed to settle after chasing");
             }
+            // A visible popup has its own lifetime; it may not replace or freeze the resting pet.
+            owner.FinishDrop(new Pixel(work.Left + 1, work.Top + 60), visit);
+            var reminder = owner.TryShowReminder("卧姿提醒", new ReminderView("#FFC395", () => { }));
+            owner.PlayReminder(Play.Newspaper);
+            Tick(visit + 1);
+            Assert(reminder?.Window.IsVisible == true && pet.HoldingNotice && pet.Lounge.HasValue
+                && pet.Activity == Play.None, "The reminder replaced the lounge activity");
+            var t1 = pet.Lounge!.Value.Settle;
+            Tick(visit + 2);
+            Assert(t1 > 0 && pet.Lounge.Value.Settle > t1 && pet.Lounge.Value.Settle < 1,
+                "Reminder interrupted the stand-to-curl transition");
+            reminder!.Close();
             host.Close();
             owner.SetAppearance(PetAppearances.Default);
-            toggle.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert(!owner.IsLounging && pet.Lounge is null, "Manual resume failed");
 
             RenderPoses(directory);
@@ -149,8 +185,8 @@ static class CompanionSelfTest
                 var image = new RenderTargetBitmap(272, 244, 192, 192, PixelFormats.Pbgra32);
                 image.Render(pet);
                 image.CopyPixels(pixels, 272 * 4, 0);
-                still ??= (byte[])pixels.Clone();
-                for (int y = 0; y < 244; y++)
+                if (rest.Pose.Settle >= 1) still ??= (byte[])pixels.Clone();
+                for (int y = 0; still != null && y < 244; y++)
                 {
                     int row = y * 272 * 4;
                     int left = y is >= 105 and < 208 ? 106 * 4 : 272 * 4;
@@ -158,6 +194,17 @@ static class CompanionSelfTest
                     Assert(pixels.AsSpan(row, left).SequenceEqual(still.AsSpan(row, left)) &&
                         pixels.AsSpan(row + right, 272 * 4 - right).SequenceEqual(still.AsSpan(row + right, 272 * 4 - right)),
                         "A body or tail pixel shifted during the resting expression");
+                }
+                if (i is 10 or 56)
+                {
+                    pet.HoldingNotice = true;
+                    pet.InvalidateVisual(); pet.UpdateLayout();
+                    var held = new RenderTargetBitmap(272, 244, 192, 192, PixelFormats.Pbgra32);
+                    held.Render(pet);
+                    byte[] withPopup = new byte[pixels.Length];
+                    held.CopyPixels(withPopup, 272 * 4, 0);
+                    Assert(pixels.AsSpan().SequenceEqual(withPopup), "Balloon or upright body replaced the resting art");
+                    pet.HoldingNotice = false;
                 }
                 dc.DrawImage(image, new Rect(i % 12 * 272, i / 12 * 244, 272, 244));
             }

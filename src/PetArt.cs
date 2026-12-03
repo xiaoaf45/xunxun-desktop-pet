@@ -128,20 +128,21 @@ sealed class PetArt : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
-        if (HoldingNotice && !IsBeingDragged &&
-            Activity is not (Play.Drink or Play.Stretch or Play.Newspaper or Play.Umbrella))
+        if (HoldingNotice && Lounge is null && !IsBeingDragged &&
+            Activity is not (Play.Nap or Play.Drink or Play.Stretch or Play.Newspaper or Play.Umbrella))
         {
             DrawNoticePose(dc);
             return;
         }
-        if (Lounge is { } pose && Activity is (Play.None or Play.Pat or Play.Rub) && !IsBeingDragged)
+        if (Lounge is { } pose && (HoldingNotice || Activity is Play.None or Play.Pat or Play.Rub) && !IsBeingDragged)
         {
             bool stroked = Activity is Play.Pat or Play.Rub;
             if (Appearance is CatAppearance)
                 LoungeArt.Draw(dc, draw, pose, FacingLeft, stroked);
             else
             {
-                dc.PushTransform(new ScaleTransform(FacingLeft ? -1 : 1, .78, CanvasWidth/2, 106));
+                double settle = pose.Settle * pose.Settle * (3 - 2 * pose.Settle);
+                dc.PushTransform(new ScaleTransform(FacingLeft ? -1 : 1, 1 - .22 * settle, CanvasWidth/2, 106));
                 var restingGaze = new Vector((FacingLeft ? -1 : 1)*pose.Gaze.X*4,pose.Gaze.Y*2);
                 VectorAppearance.DrawBody(dc, draw, new PetPose(0,0,0,0,stroked ? PetExpression.Happy : PetExpression.Neutral,
                     restingGaze,0,stroked,pose.EyesOpen < .25));
@@ -493,7 +494,8 @@ sealed class PetArt : FrameworkElement
     {
         double x = FacingLeft ? CanvasWidth - local.X : local.X;
         bool cat = Appearance is CatAppearance;
-        double headY = Lounge.HasValue ? (cat ? 75 : 68) : (cat ? 44 : 57);
+        double headY = cat ? 44 : 57;
+        if (Lounge is { } prone) headY += (cat ? 31 : 11) * prone.Settle;
         double dx = (x - (cat ? 81 : 75)) / 30, dy = (local.Y - headY) / 24;
         return dx * dx + dy * dy <= 1;
     }

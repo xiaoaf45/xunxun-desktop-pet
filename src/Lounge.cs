@@ -4,10 +4,11 @@ using System.Windows.Media;
 
 namespace XunXun;
 
-readonly record struct LoungePose(Vector Gaze, double EyesOpen, double Lick, double Rise);
+readonly record struct LoungePose(Vector Gaze, double EyesOpen, double Lick, double Rise, double Settle);
 
 sealed class LoungeSession(double entered)
 {
+    internal const double SettleDuration = 2.8;
     private readonly Random random = Random.Shared;
     private double nextGroom = entered + Random.Shared.NextDouble() * 3 + 7;
     private double nextBlink = entered + 2.8;
@@ -22,7 +23,7 @@ sealed class LoungeSession(double entered)
     {
         double distance = offset.Length;
         bool near = distance <= 78;
-        if (playing || now - entered < .48)
+        if (playing || now - entered < SettleDuration)
         {
             CancelApproach();
         }
@@ -56,8 +57,8 @@ sealed class LoungeSession(double entered)
         if (groom >= 1.22) nextGroom = now + 16 + random.NextDouble() * 17;
         double rise = risingAt is { } t ? Math.Clamp((now - t) / .35, 0, 1) : 0;
         double alertness = .72 + .28 * Math.Clamp((230 - distance) / 100, 0, 1);
-        double open = Math.Clamp((now - entered) / .38, 0, 1) * alertness * (1 - blink) * (1 - .95 * lick);
-        Pose = new(gaze, open, lick, rise);
+        double open = Math.Clamp((now - entered - SettleDuration) / .44, 0, 1) * alertness * (1 - blink) * (1 - .95 * lick);
+        Pose = new(gaze, open, lick, rise, Math.Clamp((now-entered)/SettleDuration,0,1));
         return rise >= 1;
     }
 
@@ -115,6 +116,12 @@ static class LoungeArt
     {
         dc.PushTransform(new ScaleTransform(left ? -1 : 1, 1, PetArt.CanvasWidth / 2, 0));
         var frames = TabbyMotion.Assets.Value;
+        if (pose.Settle < 1)
+        {
+            dc.DrawImage(frames.Frame("Settle",pose.Settle),new Rect(0,0,136,122));
+            dc.Pop();
+            return;
+        }
         dc.DrawImage(frames.Frame("Rest", pose.Rise > .5 ? 0 : 1), new Rect(0, 0, 136, 122));
         if (pose.Rise <= .5)
         {

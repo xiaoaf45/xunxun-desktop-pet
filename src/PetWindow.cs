@@ -143,7 +143,12 @@ sealed partial class PetWindow : Window
             button.Padding = new Thickness(3.5, 4, 3.5, 4);
             button.Margin = new Thickness(1);
             button.ToolTip = tip;
-            button.Click += (_, _) => StartPlay(activity);
+            button.Click += (_, _) =>
+            {
+                if (activity == Play.Dance && (pet.Appearance is CatAppearance || IsLounging))
+                    ToggleLounge(clock.Elapsed.TotalSeconds);
+                else StartPlay(activity);
+            };
             playButtons.Children.Add(button);
         }
         feedButton = (Button)playButtons.Children[0];
@@ -176,8 +181,6 @@ sealed partial class PetWindow : Window
         };
         menu.Items.Add(appearances);
         AddMenu(menu, "躲猫猫", ToggleBoxes);
-        var restHere = AddMenu(menu, "趴下陪我", () => ToggleLounge(clock.Elapsed.TotalSeconds));
-        menu.Opened += (_, _) => restHere.Header = IsLounging ? "恢复漫游" : "趴下陪我";
         AddMenu(menu, "启动 Claude / Codex", OpenLauncher);
         AddMenu(menu, "任务收件箱", OpenInbox);
         AddMenu(menu, "每日简报", () => briefing?.Show());
@@ -236,21 +239,10 @@ sealed partial class PetWindow : Window
             Left = windowOrigin.X;
             Top = windowOrigin.Y;
         };
-        pet.MouseLeftButtonUp += (_, _) =>
+        pet.MouseLeftButtonUp += (_, e) =>
         {
-            bool pickedUp = pet.IsMouseCaptured;
-            bool dragged = dragging;
-            pet.ReleaseMouseCapture();
-            pet.Cursor = PetCursors.Open;
-            if (!pickedUp || dragged || pressAction == Play.None) return;
-            StartPlay(pressAction);
-            if (pressAction == Play.HighFive)
-            {
-                var cursor = Forms.Cursor.Position;
-                highFivePointer = new HighFivePointer(new Point(cursor.X, cursor.Y),
-                    pet.PointToScreen(pet.HighFiveContact(0)));
-                pet.Cursor = PetCursors.Pressed;
-            }
+            var drop = PointToScreen(e.GetPosition(this));
+            ReleasePressAt(new System.Drawing.Point((int)Math.Round(drop.X), (int)Math.Round(drop.Y)));
         };
         pet.LostMouseCapture += (_, _) =>
         {
@@ -313,11 +305,9 @@ sealed partial class PetWindow : Window
         };
         menu.Items.Add(appearances);
         var hideAndSeek = menu.Items.Add("躲猫猫", null, (_, _) => ToggleBoxes());
-        var restHere = menu.Items.Add("趴下陪我", null, (_, _) => ToggleLounge(clock.Elapsed.TotalSeconds));
         menu.Opening += (_, _) =>
         {
             hideAndSeek.Text = boxes is null ? "躲猫猫" : "结束躲猫猫";
-            restHere.Text = IsLounging ? "恢复漫游" : "趴下陪我";
         };
         menu.Items.Add("启动 Claude / Codex", null, (_, _) => OpenLauncher());
         menu.Items.Add("任务收件箱", null, (_, _) => OpenInbox());
@@ -356,8 +346,8 @@ sealed partial class PetWindow : Window
     {
         bool cat = pet.Appearance is CatAppearance;
         feedButton.ToolTip = cat ? "给橘猫一颗零食" : "丢一根胡萝卜";
-        danceButton.Content = cat ? "伸展" : "跳舞";
-        danceButton.ToolTip = cat ? "让橘猫原地伸个懒腰" : "让巡巡跳支舞";
+        danceButton.Content = IsLounging ? "起来" : cat ? "趴下" : "跳舞";
+        danceButton.ToolTip = IsLounging ? "起来恢复漫游" : cat ? "留在这里趴下陪我" : "让巡巡跳支舞";
     }
 
     private void OpenLauncher()
@@ -493,6 +483,27 @@ sealed partial class PetWindow : Window
         if (tray is not null) tray.Text = quiet ? "巡巡 · 免打扰" : "巡巡 · AI 桌宠";
     }
 
+    internal void ReleasePressAt(System.Drawing.Point cursor)
+    {
+        bool captured = pet.IsMouseCaptured;
+        bool wasDragged = dragging;
+        pet.ReleaseMouseCapture();
+        pet.Cursor = PetCursors.Open;
+        if (!captured) return;
+        if (wasDragged)
+        {
+            FinishDrop(cursor, clock.Elapsed.TotalSeconds);
+            return;
+        }
+        if (pressAction == Play.None) return;
+        StartPlay(pressAction);
+        if (pressAction == Play.HighFive)
+        {
+            highFivePointer = new HighFivePointer(new Point(cursor.X, cursor.Y), pet.PointToScreen(pet.HighFiveContact(0)));
+            pet.Cursor = PetCursors.Pressed;
+        }
+    }
+
     internal void UpdatePickup(double elapsed, bool pressed, Vector shift)
     {
         if (dragging || !pressed || !pet.IsMouseCaptured) return;
@@ -552,6 +563,7 @@ sealed partial class PetWindow : Window
         {
             if (loungeChasing) RestAfterChase(elapsed);
             lounge?.CancelApproach();
+            AdvanceLounge(cursor, elapsed, frame);
             HideChaseToy();
             pet.Walking = false;
             pet.AdvanceWalk(default);
@@ -809,7 +821,7 @@ sealed partial class PetWindow : Window
 
     internal void PlayReminder(Play activity)
     {
-        if (!dragging) StartPlay(activity);
+        if (!dragging && !IsLounging && pet.Activity != Play.Nap) StartPlay(activity);
     }
 
     private static (string, string) NoticeKey(Notice item) => (item.Provider, item.Session);
@@ -845,12 +857,11 @@ sealed partial class PetWindow : Window
         pet.InvalidateVisual();
     }
 
-    private static MenuItem AddMenu(ItemsControl menu, string title, System.Action callback)
+    private static void AddMenu(ItemsControl menu, string title, System.Action callback)
     {
         var item = new MenuItem { Header = title };
         item.Click += (_, _) => callback();
         menu.Items.Add(item);
-        return item;
     }
 
     internal static SolidColorBrush ColorBrush(string value) => new((Color)ColorConverter.ConvertFromString(value));

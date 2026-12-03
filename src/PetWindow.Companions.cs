@@ -22,13 +22,32 @@ sealed partial class PetWindow
     internal void ToggleLounge(double now)
     {
         if (lounge is not null) { LeaveLounge(now); return; }
-        if (reminders.HasVisible || dragging || pet.IsMouseCaptured) return;
+        EnterLounge(now);
+    }
+
+    private void EnterLounge(double now)
+    {
+        if (dragging || pet.IsMouseCaptured) return;
         EndBoxes();
+        bool alreadyAsleep = pet.Activity == Play.Nap && pet.PlayTime >= 1.3;
         StopCompanionMotion(now);
-        lounge = new LoungeSession(now);
+        lounge = new LoungeSession(alreadyAsleep ? now - LoungeSession.SettleDuration : now);
+        lounge.Advance(now, 0, default, false, false);
         pet.Lounge = lounge.Pose;
-        playTray.Visibility = Visibility.Collapsed;
+        UpdatePlayLabels();
         pet.InvalidateVisual();
+    }
+
+    internal void FinishDrop(Pixel drop, double now)
+    {
+        var paw = pet.PointToScreen(new Point(pet.FacingLeft ? 55 : 81, 104));
+        if (!IsLounging && !DropEdge.At(drop) && !DropEdge.At(new Pixel((int)paw.X, (int)paw.Y))) return;
+        // Shift inward once if released at a monitor edge, then leave the window stationary.
+        var work = DesktopRect(Forms.Screen.FromPoint(drop).WorkingArea);
+        var bounds = ReminderPetBounds();
+        Left += Math.Clamp(bounds.Left, work.Left, Math.Max(work.Left, work.Right - bounds.Width)) - bounds.Left;
+        Top += Math.Clamp(bounds.Top, work.Top, Math.Max(work.Top, work.Bottom - bounds.Height)) - bounds.Top;
+        EnterLounge(now);
     }
 
     private bool AdvanceLounge(Pixel cursor, double now, double frame)
@@ -45,7 +64,7 @@ sealed partial class PetWindow
             WalkBounds(DesktopRect(screen.WorkingArea)), WalkBounds(DesktopRect(pointerScreen.WorkingArea))) != null;
         bool playing = dragging || pet.IsMouseCaptured || pet.Activity != Play.None || pet.ContextMenu?.IsOpen == true;
         bool pursue = lounge.Advance(now, frame, pointer - face, playing, reachable && pointerScreen.WorkingArea.Contains(cursor)
-            && !playing && !pet.IsMouseOver && !playTray.IsMouseOver);
+            && !playing && !pet.HoldingNotice && !pet.IsMouseOver && !playTray.IsMouseOver);
         pet.Lounge = lounge.Pose;
         if (!pursue) return true;
         loungeChasing = true;
@@ -69,6 +88,7 @@ sealed partial class PetWindow
         loungeChasing = false;
         pet.Lounge = null;
         roam.Reset(now);
+        UpdatePlayLabels();
         pet.InvalidateVisual();
     }
 

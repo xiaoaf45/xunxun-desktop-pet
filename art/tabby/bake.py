@@ -72,7 +72,7 @@ def rotated(points, pivot, angle):
     )
 
 
-def pose_body(targets, bob, tail, lean, hang, gather=None):
+def pose_body(targets, bob, tail, lean, hang, gather=None, curl=0):
     pivot = np.array((0.0, 0.0, 1.38))
     body = rotated(gallop.spine(rest, gather, forward), pivot, lean) + up * bob
     result = body.copy()
@@ -117,6 +117,29 @@ def pose_body(targets, bob, tail, lean, hang, gather=None):
     if gather is not None:
         stream = rotated(result, root, 0.86 - 0.19 * gather)
         result += (stream - result) * tail_blend[:, None]
+    if curl > 0:
+        # Bend around the haunch first, then turn the soft tip across the forepaws.
+        offset = result - root
+        turn = (1.55 + 0.77 * ease(0.1, 1, rel[:, 2])) * curl
+        c, sn = np.cos(turn), np.sin(turn)
+        swept = offset.copy()
+        swept[:, 1] = offset[:, 1] * c - offset[:, 2] * sn
+        swept[:, 2] = offset[:, 1] * sn + offset[:, 2] * c
+        sweep = (0.24 + 0.65 * ease(0.1, 1, rel[:, 2])) * curl
+        c, sn = np.cos(sweep), np.sin(sweep)
+        lateral = swept[:, 1].copy()
+        swept[:, 1] = lateral * c - swept[:, 0] * sn
+        swept[:, 0] = swept[:, 0] * c + lateral * sn
+        result += (root + swept - result) * tail_blend[:, None]
+        # A crouching pelvis stays fuller and higher than the lowered shoulders.
+        # Keep the toes planted as the haunch rolls outward and the tail wraps across it.
+        hind = ease(-0.30, 0.76, (rest - pivot) @ (-forward)) * ease(
+            0.24, 0.99, rest[:, 2]
+        )
+        result[:, 0] += curl * (0.50 * hind)
+        result[:, 2] += curl * (0.64 * hind * (1 - tail_blend))
+        result[:, 1] -= curl * (0.36 * tail_blend + 0.10 * hind)
+        result[:, 2] = np.maximum(0.018 * curl, result[:, 2])
     if hang:
         result = rotated(result, np.array(neck), hang)
     skin.data.vertices.foreach_set("co", (result - origin).astype("f").ravel())
@@ -292,6 +315,7 @@ clips = {
     "Look": 147,
     "Focus": 147,
     "Feed": 32,
+    "Settle": 40,
 }
 meta = {}
 anchors = []
@@ -410,6 +434,19 @@ for name, count in clips.items():
             bob = -0.12 * reach
             pitch = 0.24 * reach
             close = 0.58 < p < 0.76
+        elif name == "Settle":
+            hips = ease(0.025, 0.47, p)
+            chest = ease(0.29, 0.80, p)
+            pillow = ease(0.55, 1, p)
+            lean = 0.30 * hips * (1 - chest) - 0.09 * chest
+            bob = -0.31 * hips - 0.36 * chest
+            steps[[0, 2], 0] = 0.65 * hips
+            steps[1, 0] = 0.30 * chest
+            steps[3, 0] = 0.28 * ease(0.35, 0.83, p)
+            pitch = 0.16 * chest + 0.16 * pillow
+            roll = -0.69 * pillow
+            yaw = 0.20 * pillow
+            close = p > 0.72
         elif name == "Stretch":
             a = math.sin(math.pi * p)
             steps[[1, 3], 0] = 0.44 * a
@@ -436,12 +473,20 @@ for name, count in clips.items():
             pitch = 0.11
             tail = 0.41 * math.sin(p * math.tau - 0.8)
         pose_body(
-            steps, bob, tail, lean, hang, gallop.gather(p) if name == "Run" else None
+            steps,
+            bob,
+            tail,
+            lean,
+            hang,
+            gallop.gather(p) if name == "Run" else None,
+            ease(0.24, 0.95, p) if name == "Settle" else 0,
         )
         tilted_neck = rotated(
             np.array(neck)[None, :], np.array((0.0, 0.0, 1.38)), lean
         )[0]
         head.location = Vector(tilted_neck) + Vector((shift, 0, bob))
+        if name == "Settle":
+            head.location += Vector((0.34 * pillow, -0.22 * chest, -0.36 * pillow))
         if name == "Run":
             offset = Vector(forward) * (0.23 - 0.065 * fold) + Vector(
                 (0, 0, -0.36 + 0.06 * wave)
